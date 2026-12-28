@@ -1,6 +1,8 @@
 -- KajGhor Multi-Company PostgreSQL Schema for Supabase
 -- Run this entire script inside Supabase SQL Editor (safe to re-run / idempotent).
 
+create extension if not exists pgcrypto with schema extensions;
+
 -- 1. Core Tables
 
 create table if not exists public.app_branding (
@@ -552,7 +554,7 @@ begin
 end;
 $$;
 
--- Safe company join RPC (honors pre-registered invite role/department without allowing role spoofing)
+-- Safe company join RPC (honors pre-registered invites; uninvited users require admin approval)
 create or replace function public.join_company_by_slug(
   p_slug text,
   p_full_name text default '',
@@ -616,12 +618,17 @@ begin
     return;
   end if;
 
-  if v_jwt_email <> '' and v_jwt_email not like '%@phone.kajghor.app' then
+  if v_jwt_email <> '' then
     select inv.full_name, inv.phone, inv.designation, inv.department_id, inv.role, inv.join_date, inv.is_active
     into v_invite
     from public.company_invites inv
     where inv.company_id = v_company.id and lower(inv.email) = v_jwt_email
     limit 1;
+  end if;
+
+  -- Only owner or admin-added (invited) users can enter
+  if v_company.owner_uid <> v_uid and v_invite.role is null then
+    raise exception 'NOT_AUTHORIZED' using errcode = '42501';
   end if;
 
   v_email := left(case when v_jwt_email like '%@phone.kajghor.app' then '' else coalesce(nullif(v_jwt_email, ''), lower(trim(coalesce(p_email, '')))) end, 200);
@@ -662,6 +669,286 @@ begin
   select v_company.id, v_company.name, v_company.slug, v_company.industry, v_role, v_desig, v_active;
 end;
 $$;
+
+-- Authorization-checked company join RPC (only owner, existing member, or admin-invited employee may enter)
+create or replace function public.request_or_join_company_by_slug(
+  p_slug text,
+  p_full_name text default '',
+  p_email text default '',
+  p_phone text default '',
+  p_avatar_url text default '',
+  p_join_date text default ''
+)
+returns table (
+  join_status text,
+  company_id text,
+  company_name text,
+  slug text,
+  industry text,
+  role text,
+  designation text,
+  is_active boolean
+)
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_jwt_email text := lower(coalesce(auth.jwt() ->> 'email', ''));
+  v_company record;
+  v_invite record;
+  v_member record;
+  v_role text;
+  v_desig text;
+  v_dept text;
+  v_full_name text;
+  v_email text;
+  v_phone text;
+  v_join text;
+  v_active boolean;
+begin
+  if v_uid is null then
+    raise exception 'NOT_AUTHENTICATED' using errcode = '42501';
+  end if;
+
+  select c.id, c.name, c.slug, c.industry, c.owner_uid, c.is_active
+  into v_company
+  from public.companies c
+  where c.slug = lower(trim(coalesce(p_slug, ''))) and c.is_active = true
+  limit 1;
+
+  if not found then
+    raise exception 'COMPANY_NOT_FOUND' using errcode = 'P0002';
+  end if;
+
+  select m.role, m.designation, m.is_active
+  into v_member
+  from public.company_members m
+  where m.company_id = v_company.id and m.uid = v_uid
+  limit 1;
+
+  if found then
+    return query
+    select
+      case when (v_member.is_active and v_company.is_active) then 'active'::text else 'disabled'::text end,
+      v_company.id, v_company.name, v_company.slug, v_company.industry,
+      v_member.role, v_member.designation, (v_member.is_active and v_company.is_active);
+    return;
+  end if;
+
+  if v_jwt_email <> '' then
+    select inv.full_name, inv.phone, inv.designation, inv.department_id, inv.role, inv.join_date, inv.is_active
+    into v_invite
+    from public.company_invites inv
+    where inv.company_id = v_company.id and lower(inv.email) = v_jwt_email
+    limit 1;
+  end if;
+
+  if v_company.owner_uid = v_uid or v_invite.role is not null then
+    v_email := left(case when v_jwt_email like '%@phone.kajghor.app' then '' else coalesce(nullif(v_jwt_email, ''), lower(trim(coalesce(p_email, '')))) end, 200);
+    v_phone := left(coalesce(nullif(trim(coalesce(v_invite.phone, '')), ''), trim(coalesce(p_phone, ''))), 40);
+    v_full_name := left(coalesce(nullif(trim(coalesce(v_invite.full_name, '')), ''), nullif(trim(coalesce(p_full_name, '')), ''), 'Team Member'), 120);
+    v_desig := left(coalesce(nullif(trim(coalesce(v_invite.designation, '')), ''), case when v_company.owner_uid = v_uid then 'Owner' else 'Team Member' end), 120);
+    v_dept := coalesce(v_invite.department_id, '');
+    v_join := coalesce(nullif(trim(coalesce(v_invite.join_date, '')), ''), nullif(trim(coalesce(p_join_date, '')), ''), to_char(now() at time zone 'Asia/Dhaka', 'YYYY-MM-DD'));
+    v_role := case
+      when v_company.owner_uid = v_uid then 'admin'
+      when v_invite.role in ('admin', 'manager', 'employee') then v_invite.role
+      else 'employee'
+    end;
+    v_active := case when v_invite.is_active is not null then v_invite.is_active else true end;
+
+    insert into public.company_members (
+      company_id, uid, email, phone, full_name, avatar_url, designation, department_id, role, join_date, is_active
+    ) values (
+      v_company.id, v_uid, coalesce(nullif(v_email, ''), v_jwt_email), v_phone, v_full_name, left(trim(coalesce(p_avatar_url, '')), 500), v_desig, v_dept, v_role, v_join, v_active
+    );
+
+    insert into public.company_directory (
+      company_id, uid, full_name, avatar_url, designation, department_id, role, join_date, is_active
+    ) values (
+      v_company.id, v_uid, v_full_name, left(trim(coalesce(p_avatar_url, '')), 500), v_desig, v_dept, v_role, v_join, v_active
+    )
+    on conflict (company_id, uid) do update set
+      full_name = excluded.full_name,
+      avatar_url = excluded.avatar_url,
+      designation = excluded.designation,
+      department_id = excluded.department_id,
+      role = excluded.role,
+      join_date = excluded.join_date,
+      is_active = excluded.is_active,
+      updated_at = now();
+
+    -- Clean up consumed invite
+    if v_jwt_email <> '' then
+      delete from public.company_invites where company_id = v_company.id and lower(email) = v_jwt_email;
+    end if;
+
+    return query
+    select
+      case when v_active then 'active'::text else 'disabled'::text end,
+      v_company.id, v_company.name, v_company.slug, v_company.industry, v_role, v_desig, v_active;
+    return;
+  end if;
+
+  -- Unauthorized: user was not added/invited by a company admin
+  return query
+  select 'unauthorized'::text, v_company.id, v_company.name, v_company.slug, v_company.industry, 'employee'::text, ''::text, false;
+end;
+$$;
+
+-- Admin activates a freshly created Supabase Auth employee account (no plaintext password stored)
+create or replace function public.admin_activate_created_member(
+  p_company_id text,
+  p_uid uuid,
+  p_email text,
+  p_phone text default '',
+  p_full_name text default '',
+  p_designation text default '',
+  p_department_id text default '',
+  p_role text default 'employee',
+  p_join_date text default ''
+)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_email text := left(lower(trim(coalesce(p_email, ''))), 200);
+  v_phone text := left(trim(coalesce(p_phone, '')), 40);
+  v_full_name text := left(coalesce(nullif(trim(p_full_name), ''), 'Team Member'), 120);
+  v_desig text := left(trim(coalesce(p_designation, '')), 120);
+  v_dept text := coalesce(p_department_id, '');
+  v_role text := case when p_role in ('admin', 'manager', 'employee') then p_role else 'employee' end;
+  v_join text := coalesce(nullif(trim(coalesce(p_join_date, '')), ''), to_char(now() at time zone 'Asia/Dhaka', 'YYYY-MM-DD'));
+  v_auth_user record;
+begin
+  if auth.uid() is null or not public.is_company_admin(p_company_id) then
+    raise exception 'PERMISSION_DENIED' using errcode = '42501';
+  end if;
+
+  -- Only allow auto-confirming/activating a freshly created auth user matching the requested email
+  select u.id, u.email, u.created_at
+  into v_auth_user
+  from auth.users u
+  where u.id = p_uid and lower(coalesce(u.email, '')) = v_email
+  limit 1;
+
+  if not found then
+    raise exception 'AUTH_USER_NOT_FOUND' using errcode = 'P0002';
+  end if;
+
+  if exists (
+    select 1 from public.company_members m2
+    where m2.uid = p_uid and m2.company_id <> p_company_id
+  ) or exists (
+    select 1 from public.companies c2
+    where c2.owner_uid = p_uid and c2.id <> p_company_id
+  ) then
+    raise exception 'EXISTING_ACCOUNT_REQUIRES_INVITE' using errcode = '42501';
+  end if;
+
+  if v_auth_user.created_at > now() - interval '15 minutes' then
+    update auth.users
+      set email_confirmed_at = coalesce(email_confirmed_at, now()),
+          updated_at = now()
+      where id = p_uid;
+  else
+    raise exception 'EXISTING_ACCOUNT_REQUIRES_INVITE' using errcode = '42501';
+  end if;
+
+  insert into public.company_members (
+    company_id, uid, email, phone, full_name, avatar_url, designation, department_id, role, join_date, is_active
+  ) values (
+    p_company_id, p_uid, v_email, v_phone, v_full_name, '', v_desig, v_dept, v_role, v_join, true
+  )
+  on conflict (company_id, uid) do update set
+    full_name = excluded.full_name,
+    phone = excluded.phone,
+    designation = excluded.designation,
+    department_id = excluded.department_id,
+    role = excluded.role,
+    join_date = excluded.join_date,
+    is_active = true,
+    updated_at = now();
+
+  insert into public.company_directory (
+    company_id, uid, full_name, avatar_url, designation, department_id, role, join_date, is_active
+  ) values (
+    p_company_id, p_uid, v_full_name, '', v_desig, v_dept, v_role, v_join, true
+  )
+  on conflict (company_id, uid) do update set
+    full_name = excluded.full_name,
+    designation = excluded.designation,
+    department_id = excluded.department_id,
+    role = excluded.role,
+    join_date = excluded.join_date,
+    is_active = true,
+    updated_at = now();
+
+  delete from public.company_invites where company_id = p_company_id and lower(email) = v_email;
+end;
+$$;
+
+-- Admin sets a new bcrypt-hashed password for a single-company non-owner employee
+create or replace function public.admin_reset_member_password(
+  p_company_id text,
+  p_target_uid uuid,
+  p_new_password text
+)
+returns void
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+begin
+  if auth.uid() is null or not public.is_company_admin(p_company_id) then
+    raise exception 'PERMISSION_DENIED' using errcode = '42501';
+  end if;
+
+  if char_length(coalesce(p_new_password, '')) < 6 or char_length(p_new_password) > 128 then
+    raise exception 'INVALID_PASSWORD' using errcode = '22023';
+  end if;
+
+  if not exists (
+    select 1 from public.company_members m
+    where m.company_id = p_company_id and m.uid = p_target_uid
+  ) then
+    raise exception 'MEMBER_NOT_FOUND' using errcode = 'P0002';
+  end if;
+
+  if exists (
+    select 1 from public.companies c
+    where c.id = p_company_id and c.owner_uid = p_target_uid
+  ) then
+    raise exception 'CANNOT_RESET_OWNER' using errcode = '42501';
+  end if;
+
+  -- Cross-tenant safety: prevent resetting passwords for users who belong to another company
+  if exists (
+    select 1 from public.company_members m2
+    where m2.uid = p_target_uid and m2.company_id <> p_company_id
+  ) or exists (
+    select 1 from public.companies c2
+    where c2.owner_uid = p_target_uid and c2.id <> p_company_id
+  ) then
+    raise exception 'MULTI_COMPANY_USER' using errcode = '42501';
+  end if;
+
+  update auth.users
+    set encrypted_password = extensions.crypt(p_new_password, extensions.gen_salt('bf')),
+        email_confirmed_at = coalesce(email_confirmed_at, now()),
+        updated_at = now()
+    where id = p_target_uid;
+end;
+$$;
+
+-- Clean up deprecated join request RPCs if they exist from an earlier deployment
+drop function if exists public.submit_company_join_request(text, text, text, text, text, text);
+drop function if exists public.approve_company_join_request(text, text, text, text, text);
+drop function if exists public.reject_company_join_request(text, text);
 
 -- 3. Anti-Escalation Triggers (prevent non-admins from changing role/status/department)
 
@@ -794,7 +1081,6 @@ create policy "members_insert" on public.company_members
   for insert with check (
     auth.uid() is not null and (
       (uid = auth.uid() and public.is_company_owner(company_id) and role = 'admin')
-      or (uid = auth.uid() and role = 'employee' and is_active = true)
       or public.is_company_admin(company_id)
     )
   );
@@ -814,7 +1100,7 @@ drop policy if exists "directory_insert" on public.company_directory;
 create policy "directory_insert" on public.company_directory
   for insert with check (
     public.is_company_admin(company_id)
-    or (uid = auth.uid() and (public.is_company_owner(company_id) or (role = 'employee' and is_active = true)))
+    or (uid = auth.uid() and public.is_company_owner(company_id))
   );
 drop policy if exists "directory_update" on public.company_directory;
 create policy "directory_update" on public.company_directory
@@ -1147,6 +1433,9 @@ grant execute on function public.my_department_id(text) to authenticated;
 grant execute on function public.get_my_invite(text) to authenticated;
 grant execute on function public.create_company_workspace(text, text, text, text, text, text, text, text, text) to authenticated;
 grant execute on function public.join_company_by_slug(text, text, text, text, text, text) to authenticated;
+grant execute on function public.request_or_join_company_by_slug(text, text, text, text, text, text) to authenticated;
+grant execute on function public.admin_activate_created_member(text, uuid, text, text, text, text, text, text, text) to authenticated;
+grant execute on function public.admin_reset_member_password(text, uuid, text) to authenticated;
 
 -- Reload PostgREST schema cache
 notify pgrst, 'reload schema';

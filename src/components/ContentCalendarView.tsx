@@ -1,6 +1,6 @@
 import React from 'react';
 import { Plus, ChevronLeft, ChevronRight, Trash2, ExternalLink } from 'lucide-react';
-import { safeId, safeHttpUrl, OperationType, handleDbError } from '../lib/supabase';
+import { safeId, safeHttpUrl } from '../lib/supabase';
 import { getCalendarDays, getDhakaDateStr, getWeekDays } from '../lib/dhaka';
 import {
   createNotification,
@@ -60,6 +60,7 @@ export function ContentCalendarView({
   const [status, setStatus] = React.useState<ContentStatus>('idea');
   const [assigneeId, setAssigneeId] = React.useState(profile.uid);
   const [saving, setSaving] = React.useState(false);
+  const [actionError, setActionError] = React.useState('');
 
   const statusText = (s: ContentStatus) =>
     s === 'idea'
@@ -115,6 +116,7 @@ export function ContentCalendarView({
   const filtered = localItems.filter((it) => platformFilter === 'all' || it.platform === platformFilter);
 
   const openNew = (defaultDate?: string) => {
+    setActionError('');
     setEditing(null);
     setTitle('');
     setCaption('');
@@ -128,6 +130,7 @@ export function ContentCalendarView({
   };
 
   const openEdit = (it: ContentItem) => {
+    setActionError('');
     setEditing(it);
     setTitle(it.title);
     setCaption(it.caption ?? '');
@@ -150,11 +153,12 @@ export function ContentCalendarView({
     const prev = [...localItems];
     setLocalItems((curr) => curr.map((i) => (i.id === item.id ? { ...i, publishDate: targetDate } : i)));
     try {
+      setActionError('');
       await rescheduleContentItem(companyId, item.id, targetDate);
       await onRefresh();
     } catch (err) {
       setLocalItems(prev);
-      handleDbError(err, OperationType.UPDATE, `content_items/${item.id}`);
+      setActionError(err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -162,6 +166,7 @@ export function ContentCalendarView({
     e.preventDefault();
     if (!title.trim()) return;
     setSaving(true);
+    setActionError('');
     const member = directory.find((d) => d.uid === assigneeId);
     try {
       const id = editing ? editing.id : safeId('cnt');
@@ -192,19 +197,20 @@ export function ContentCalendarView({
       setEditorOpen(false);
       await onRefresh();
     } catch (err) {
-      handleDbError(err, editing ? OperationType.UPDATE : OperationType.CREATE, 'content_items');
+      setActionError(err instanceof Error ? err.message : String(err));
     } finally {
       setSaving(false);
     }
   };
 
   const handleDelete = async (id: string) => {
+    setActionError('');
     try {
       await deleteContentItem(companyId, id);
       setEditorOpen(false);
       await onRefresh();
     } catch (err) {
-      handleDbError(err, OperationType.DELETE, `content_items/${id}`);
+      setActionError(err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -284,6 +290,15 @@ export function ContentCalendarView({
           ? 'টিপস: যেকোনো কনটেন্ট কার্ড টেনে (drag-and-drop) অন্য তারিখে ছেড়ে দিলে তারিখটি সাথে সাথে পরিবর্তন হবে।'
           : 'Tip: Drag and drop any content card onto another date cell to reschedule instantly.'}
       </p>
+
+      {actionError && !editorOpen && (
+        <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300 flex items-center justify-between gap-2">
+          <span>{actionError}</span>
+          <button type="button" onClick={() => setActionError('')} className="underline shrink-0 cursor-pointer">
+            {lang === 'bn' ? 'বন্ধ' : 'Dismiss'}
+          </button>
+        </div>
+      )}
 
       {mode === 'monthly' ? (
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-x-auto">
@@ -417,6 +432,10 @@ export function ContentCalendarView({
               <ExternalLink className="w-3.5 h-3.5" />
               {lang === 'bn' ? 'মিডিয়া লিংক দেখুন' : 'Open media link'}
             </a>
+          )}
+
+          {actionError && (
+            <p className="text-xs text-red-600 dark:text-red-400">{actionError}</p>
           )}
 
           <div className="flex items-center justify-between gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">

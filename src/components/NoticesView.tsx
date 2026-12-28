@@ -1,6 +1,6 @@
 import React from 'react';
 import { Plus, Pin, Trash2 } from 'lucide-react';
-import { safeId, OperationType, handleDbError } from '../lib/supabase';
+import { safeId } from '../lib/supabase';
 import { createNotice, createNotification, deleteNotice, updateNoticePin } from '../lib/store';
 import { formatTimestamp } from '../lib/dhaka';
 import { t } from '../lib/i18n';
@@ -31,6 +31,7 @@ export function NoticesView({
   const [isPinned, setIsPinned] = React.useState(false);
   const [targetDept, setTargetDept] = React.useState('');
   const [saving, setSaving] = React.useState(false);
+  const [actionError, setActionError] = React.useState('');
 
   const visibleNotices = notices.filter(
     (n) => !n.targetDepartmentId || profile.role === 'admin' || n.targetDepartmentId === profile.departmentId,
@@ -40,6 +41,7 @@ export function NoticesView({
     e.preventDefault();
     if (!title.trim() || !body.trim()) return;
     setSaving(true);
+    setActionError('');
     try {
       const id = safeId('ntc');
       await createNotice(companyId, {
@@ -71,27 +73,29 @@ export function NoticesView({
       setTargetDept('');
       await onRefresh();
     } catch (err) {
-      handleDbError(err, OperationType.CREATE, 'notices');
+      setActionError(err instanceof Error ? err.message : String(err));
     } finally {
       setSaving(false);
     }
   };
 
   const togglePin = async (n: Notice) => {
+    setActionError('');
     try {
       await updateNoticePin(companyId, n.id, !n.isPinned);
       await onRefresh();
     } catch (err) {
-      handleDbError(err, OperationType.UPDATE, `notices/${n.id}`);
+      setActionError(err instanceof Error ? err.message : String(err));
     }
   };
 
   const removeNotice = async (id: string) => {
+    setActionError('');
     try {
       await deleteNotice(companyId, id);
       await onRefresh();
     } catch (err) {
-      handleDbError(err, OperationType.DELETE, `notices/${id}`);
+      setActionError(err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -105,12 +109,21 @@ export function NoticesView({
           </p>
         </div>
         {canPost && (
-          <button type="button" onClick={() => setOpen(true)} className={btnPrimaryCls}>
+          <button type="button" onClick={() => { setActionError(''); setOpen(true); }} className={btnPrimaryCls}>
             <Plus className="w-4 h-4" />
             {lang === 'bn' ? 'নতুন নোটিশ' : 'Post Notice'}
           </button>
         )}
       </div>
+
+      {actionError && !open && (
+        <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300 flex items-center justify-between gap-2">
+          <span>{actionError}</span>
+          <button type="button" onClick={() => setActionError('')} className="underline shrink-0 cursor-pointer">
+            {lang === 'bn' ? 'বন্ধ' : 'Dismiss'}
+          </button>
+        </div>
+      )}
 
       {visibleNotices.length === 0 ? (
         <EmptyState title={t(lang, 'noData')} />
@@ -172,6 +185,9 @@ export function NoticesView({
               <span>{lang === 'bn' ? 'শীর্ষে পিন করুন' : 'Pin to top'}</span>
             </label>
           </div>
+          {actionError && (
+            <p className="text-xs text-red-600 dark:text-red-400">{actionError}</p>
+          )}
           <div className="flex justify-end gap-2 pt-2">
             <button type="button" onClick={() => setOpen(false)} className={btnSecondaryCls}>{t(lang, 'cancel')}</button>
             <button type="submit" disabled={saving} className={btnPrimaryCls}>{t(lang, 'save')}</button>

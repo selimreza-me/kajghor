@@ -12,11 +12,12 @@ import {
   ChevronLeft,
   ChevronRight,
 } from 'lucide-react';
-import { safeId, safeHttpUrl, OperationType, handleDbError } from '../lib/supabase';
+import { safeId, safeHttpUrl } from '../lib/supabase';
 import {
   addTaskComment,
   createNotification,
   deleteTask,
+  deleteTaskComment,
   fetchTaskActivities,
   fetchTaskComments,
   logTaskActivity,
@@ -87,6 +88,7 @@ export function TasksView({
   const [commentBody, setCommentBody] = React.useState('');
   const [detailTab, setDetailTab] = React.useState<'comments' | 'history'>('comments');
   const [sendingComment, setSendingComment] = React.useState(false);
+  const [actionError, setActionError] = React.useState('');
 
   const statusLabel = (s: TaskStatus) =>
     s === 'todo'
@@ -123,6 +125,7 @@ export function TasksView({
   });
 
   const openNew = () => {
+    setActionError('');
     setEditing(null);
     setTitle('');
     setDescription('');
@@ -136,6 +139,7 @@ export function TasksView({
   };
 
   const openEdit = (tk: TaskItem) => {
+    setActionError('');
     setEditing(tk);
     setTitle(tk.title);
     setDescription(tk.description ?? '');
@@ -156,6 +160,7 @@ export function TasksView({
     e.preventDefault();
     if (!title.trim()) return;
     setSaving(true);
+    setActionError('');
     const links = linksText
       .split('\n')
       .map((l) => l.trim())
@@ -200,7 +205,7 @@ export function TasksView({
       setEditorOpen(false);
       await onRefresh();
     } catch (err) {
-      handleDbError(err, editing ? OperationType.UPDATE : OperationType.CREATE, 'company_tasks');
+      setActionError(err instanceof Error ? err.message : String(err));
     } finally {
       setSaving(false);
     }
@@ -213,6 +218,7 @@ export function TasksView({
     if (tk.status === nextStatus) return;
     const completedAt = nextStatus === 'done' ? new Date().toISOString() : '';
     try {
+      setActionError('');
       await updateTaskStatus(companyId, tk.id, nextStatus, completedAt);
       await logTaskActivity(
         companyId,
@@ -228,20 +234,25 @@ export function TasksView({
       }
       await onRefresh();
     } catch (err) {
-      handleDbError(err, OperationType.UPDATE, `company_tasks/${tk.id}`);
+      setActionError(err instanceof Error ? err.message : String(err));
     }
   };
 
   const openDetails = async (tk: TaskItem) => {
+    setActionError('');
     setSelectedTask(tk);
     setDetailTab('comments');
     setCommentBody('');
-    const [cmts, acts] = await Promise.all([
-      fetchTaskComments(companyId, tk.id),
-      fetchTaskActivities(companyId, tk.id),
-    ]);
-    setComments(cmts);
-    setActivities(acts);
+    try {
+      const [cmts, acts] = await Promise.all([
+        fetchTaskComments(companyId, tk.id),
+        fetchTaskActivities(companyId, tk.id),
+      ]);
+      setComments(cmts);
+      setActivities(acts);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err));
+    }
   };
 
   const insertMention = (name: string) => {
@@ -286,19 +297,31 @@ export function TasksView({
       setComments(cmts);
       setActivities(acts);
     } catch (err) {
-      handleDbError(err, OperationType.CREATE, `task_comments/${selectedTask.id}`);
+      setActionError(err instanceof Error ? err.message : String(err));
     } finally {
       setSendingComment(false);
     }
   };
 
+  const handleDeleteComment = async (commentId: string) => {
+    if (!selectedTask) return;
+    setActionError('');
+    try {
+      await deleteTaskComment(companyId, selectedTask.id, commentId);
+      setComments((prev) => prev.filter((c) => c.id !== commentId));
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
   const handleDelete = async (tk: TaskItem) => {
+    setActionError('');
     try {
       await deleteTask(companyId, tk.id);
       if (selectedTask?.id === tk.id) setSelectedTask(null);
       await onRefresh();
     } catch (err) {
-      handleDbError(err, OperationType.DELETE, `company_tasks/${tk.id}`);
+      setActionError(err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -362,6 +385,15 @@ export function TasksView({
           {lang === 'bn' ? 'নতুন টাস্ক' : 'New Task'}
         </button>
       </div>
+
+      {actionError && !editorOpen && !selectedTask && (
+        <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300 flex items-center justify-between gap-2">
+          <span>{actionError}</span>
+          <button type="button" onClick={() => setActionError('')} className="underline shrink-0 cursor-pointer">
+            {lang === 'bn' ? 'বন্ধ' : 'Dismiss'}
+          </button>
+        </div>
+      )}
 
       {/* Kanban */}
       {viewMode === 'kanban' && (
@@ -644,6 +676,10 @@ export function TasksView({
             <textarea rows={2} value={linksText} onChange={(e) => setLinksText(e.target.value)} placeholder="https://..." className={inputCls} />
           </div>
 
+          {actionError && (
+            <p className="text-xs text-red-600 dark:text-red-400">{actionError}</p>
+          )}
+
           <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
             <button type="button" onClick={() => setEditorOpen(false)} className={btnSecondaryCls}>
               {t(lang, 'cancel')}
@@ -760,18 +796,38 @@ export function TasksView({
               </button>
             </div>
 
+            {actionError && (
+              <p className="text-xs text-red-600 dark:text-red-400">{actionError}</p>
+            )}
+
             {detailTab === 'comments' ? (
               <div className="space-y-4">
                 <div className="space-y-2.5 max-h-56 overflow-y-auto">
-                  {comments.map((c) => (
-                    <div key={c.id} className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1">
-                      <p className="text-xs text-slate-500">
-                        <strong className="text-slate-800 dark:text-slate-200">{c.authorName}</strong> ·{' '}
-                        {formatTimestamp(c.createdAt, lang)}
-                      </p>
-                      <p className="text-sm text-slate-700 dark:text-slate-300 whitespace-pre-wrap">{c.body}</p>
-                    </div>
-                  ))}
+                  {comments.map((c) => {
+                    const canDeleteComment = profile.role === 'admin' || c.authorUid === profile.uid;
+                    return (
+                      <div key={c.id} className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1">
+                        <div className="flex items-start justify-between gap-2">
+                          <p className="text-xs text-slate-500">
+                            <strong className="text-slate-800 dark:text-slate-200">{c.authorName}</strong> ·{' '}
+                            {formatTimestamp(c.createdAt, lang)}
+                          </p>
+                          {canDeleteComment && (
+                            <button
+                              type="button"
+                              onClick={() => void handleDeleteComment(c.id)}
+                              className="p-1 -m-1 rounded text-slate-400 hover:text-red-600 dark:hover:text-red-400 cursor-pointer shrink-0"
+                              aria-label={t(lang, 'delete')}
+                              title={t(lang, 'delete')}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                        <p className="text-sm text-slate-700 dark:text-slate-300 whitespace-pre-wrap">{c.body}</p>
+                      </div>
+                    );
+                  })}
                   {comments.length === 0 && (
                     <p className="text-xs text-slate-500 text-center py-4">
                       {lang === 'bn' ? 'এখনো কোনো কমেন্ট নেই।' : 'No comments yet.'}

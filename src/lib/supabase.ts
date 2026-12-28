@@ -129,6 +129,79 @@ export async function signUpWithIdentifier(
   return { ...data, isPhone: parsed.isPhone };
 }
 
+export async function createEmployeeAuthAccount(
+  identifier: string,
+  password: string,
+  fullName: string,
+): Promise<{
+  uid: string | null;
+  authEmail: string;
+  isPhone: boolean;
+  displayPhone: string;
+  alreadyExists: boolean;
+}> {
+  const parsed = parseLoginIdentifier(identifier);
+  const cleanName = fullName.trim() || (parsed.isPhone ? parsed.displayPhone : parsed.authEmail.split('@')[0]);
+
+  // Isolated non-persistent client so creating an employee account never logs out the current admin
+  const tempClient = createClient(supabaseUrl, supabasePublishableKey, {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+      detectSessionInUrl: false,
+      storageKey: 'kajghor_isolated_signup',
+    },
+  });
+
+  const { data, error } = await tempClient.auth.signUp({
+    email: parsed.authEmail,
+    password,
+    options: {
+      data: {
+        full_name: cleanName,
+        ...(parsed.isPhone ? { phone: parsed.displayPhone } : {}),
+      },
+      emailRedirectTo: window.location.origin,
+    },
+  });
+
+  if (error) {
+    const msg = error.message.toLowerCase();
+    if (msg.includes('user already registered') || msg.includes('already exists')) {
+      return {
+        uid: null,
+        authEmail: parsed.authEmail,
+        isPhone: parsed.isPhone,
+        displayPhone: parsed.displayPhone,
+        alreadyExists: true,
+      };
+    }
+    throw error;
+  }
+
+  // Supabase returns empty identities array when email already exists with Confirm Email enabled
+  const identities = data.user?.identities;
+  const alreadyExists = Array.isArray(identities) && identities.length === 0;
+  return {
+    uid: alreadyExists ? null : (data.user?.id ?? null),
+    authEmail: parsed.authEmail,
+    isPhone: parsed.isPhone,
+    displayPhone: parsed.displayPhone,
+    alreadyExists,
+  };
+}
+
+export function generateStrongPassword(length = 10): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789@#$';
+  const arr = new Uint8Array(length);
+  crypto.getRandomValues(arr);
+  let out = '';
+  for (let i = 0; i < arr.length; i += 1) {
+    out += chars[arr[i] % chars.length];
+  }
+  return out;
+}
+
 export async function logOutUser() {
   const { error } = await supabase.auth.signOut();
   if (error) throw error;

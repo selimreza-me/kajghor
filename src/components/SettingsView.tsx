@@ -1,6 +1,5 @@
 import React from 'react';
 import { Download, Check, Globe, Moon, Sun, Copy } from 'lucide-react';
-import { OperationType, handleDbError } from '../lib/supabase';
 import { saveCompanySettings, updateMemberProfile } from '../lib/store';
 import { buildCompanyUrl } from '../lib/dhaka';
 import { t } from '../lib/i18n';
@@ -54,6 +53,7 @@ export function SettingsView({
   const [phone, setPhone] = React.useState(profile.phone ?? '');
   const [avatarUrl, setAvatarUrl] = React.useState(profile.avatarUrl ?? '');
   const [profileSaved, setProfileSaved] = React.useState(false);
+  const [profileError, setProfileError] = React.useState('');
 
   const [companyName, setCompanyName] = React.useState(settings.companyName);
   const [workStart, setWorkStart] = React.useState(settings.workStartTime);
@@ -75,6 +75,7 @@ export function SettingsView({
 
   const saveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
+    setProfileError('');
     try {
       await updateMemberProfile(companyId, profile.uid, {
         fullName: fullName.trim().slice(0, 120) || profile.fullName,
@@ -87,7 +88,7 @@ export function SettingsView({
       window.setTimeout(() => setProfileSaved(false), 2000);
       await onRefresh();
     } catch (err) {
-      handleDbError(err, OperationType.UPDATE, `company_members/${profile.uid}`);
+      setProfileError(err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -176,6 +177,9 @@ export function SettingsView({
             <label className={labelCls}>{lang === 'bn' ? 'প্রোফাইল ছবির লিংক' : 'Avatar URL'}</label>
             <input type="text" value={avatarUrl} onChange={(e) => setAvatarUrl(e.target.value)} className={inputCls} />
           </div>
+          {profileError && (
+            <p className="text-xs text-red-600 dark:text-red-400">{profileError}</p>
+          )}
           <div className="flex items-center gap-3">
             <button type="submit" className={btnPrimaryCls}>{t(lang, 'save')}</button>
             {profileSaved && (
@@ -200,7 +204,7 @@ export function SettingsView({
             <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div className="min-w-0">
                 <p className="text-[11px] font-medium text-slate-500">
-                  {lang === 'bn' ? 'কোম্পানির সরাসরি লগইন লিংক' : 'Direct Company Login URL'}
+                  {lang === 'bn' ? 'কর্মীদের লগইন লিংক' : 'Employee Login Link'}
                 </p>
                 <p className="text-xs font-mono text-orange-600 dark:text-orange-400 break-all">{companyLoginUrl}</p>
               </div>

@@ -11,9 +11,10 @@ import {
   Sun,
   LogOut,
   Image as ImageIcon,
+  Trash2,
 } from 'lucide-react';
 import { formatAccountIdentifier, isPermissionDeniedError, logOutUser } from '../lib/supabase';
-import { createCompanyWorkspace, isPlatformOwnerEmail, joinCompanyBySlug } from '../lib/store';
+import { createCompanyWorkspace, deleteCompany, isPlatformOwnerEmail, joinCompanyBySlug } from '../lib/store';
 import { buildCompanyUrl, slugifyCompany } from '../lib/dhaka';
 import { t } from '../lib/i18n';
 import { BrandLogo } from './BrandLogo';
@@ -62,6 +63,7 @@ export function CompanyHubView({
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState('');
   const [copiedId, setCopiedId] = React.useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = React.useState<UserCompanyMembership | null>(null);
 
   const handleNameChange = (val: string) => {
     setName(val);
@@ -131,6 +133,21 @@ export function CompanyHubView({
       } else {
         setError(msg || 'Failed to join company.');
       }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteCompany = async () => {
+    if (!deleteTarget) return;
+    setError('');
+    setBusy(true);
+    try {
+      await deleteCompany(deleteTarget.companyId);
+      setDeleteTarget(null);
+      await onRefreshMemberships();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
     }
@@ -246,8 +263,24 @@ export function CompanyHubView({
                 className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-orange-400 dark:hover:border-orange-600 rounded-xl p-5 flex flex-col justify-between gap-5 transition-colors"
               >
                 <div className="space-y-3">
-                  <div className="w-10 h-10 rounded-lg bg-orange-50 dark:bg-orange-950/60 text-orange-600 dark:text-orange-400 flex items-center justify-center">
-                    <Building2 className="w-5 h-5" />
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="w-10 h-10 rounded-lg bg-orange-50 dark:bg-orange-950/60 text-orange-600 dark:text-orange-400 flex items-center justify-center">
+                      <Building2 className="w-5 h-5" />
+                    </div>
+                    {m.isOwner && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setError('');
+                          setDeleteTarget(m);
+                        }}
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer"
+                        title={t(lang, 'delete')}
+                        aria-label={t(lang, 'delete')}
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
                   </div>
                   <div className="space-y-1">
                     <h2 className="text-base font-semibold text-slate-900 dark:text-white truncate">
@@ -396,6 +429,34 @@ export function CompanyHubView({
           branding={branding}
           onBrandingUpdated={onBrandingUpdated}
         />
+      </Modal>
+      <Modal
+        open={Boolean(deleteTarget)}
+        title={lang === 'bn' ? 'কোম্পানি মুছে ফেলবেন?' : 'Delete Company?'}
+        onClose={() => setDeleteTarget(null)}
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-slate-600 dark:text-slate-300">
+            {lang === 'bn'
+              ? `"${deleteTarget?.companyName}" কোম্পানি এবং এর ভেতরের সব টাস্ক, কর্মী ও তথ্য স্থায়ীভাবে মুছে যাবে।`
+              : `This will permanently delete "${deleteTarget?.companyName}" and all its tasks, members, and records.`}
+          </p>
+          {error && <p className="text-xs text-red-600 dark:text-red-400">{error}</p>}
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" onClick={() => setDeleteTarget(null)} className={btnSecondaryCls}>
+              {t(lang, 'cancel')}
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleDeleteCompany()}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white text-sm font-medium cursor-pointer"
+            >
+              <Trash2 className="w-4 h-4" />
+              {t(lang, 'delete')}
+            </button>
+          </div>
+        </div>
       </Modal>
     </div>
   );

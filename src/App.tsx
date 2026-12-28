@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { supabase, logOutUser, mapSupabaseUser, type AppAuthUser } from './lib/supabase';
 import {
+  clearNotifications,
   ensureCompanyMemberProfile,
   fetchAppBranding,
   fetchAttendanceScoped,
@@ -40,8 +41,8 @@ import {
   fetchTodos,
   fetchUserMemberships,
   fetchUsersScoped,
-  joinCompanyBySlug,
   markNotificationsRead,
+  requestOrJoinCompanyBySlug,
   resolveCompanyBySlug,
   seedStarterWorkspace,
 } from './lib/store';
@@ -54,6 +55,7 @@ import { applyAppFavicon } from './lib/favicon';
 import { t, type TranslationKey } from './lib/i18n';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LoginView } from './components/LoginView';
+import { EmployeeLoginView } from './components/EmployeeLoginView';
 import { CompanyHubView } from './components/CompanyHubView';
 import { PublicShareView } from './components/PublicShareView';
 import { DashboardView } from './components/DashboardView';
@@ -136,6 +138,7 @@ export default function App() {
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
   const [targetCompany, setTargetCompany] = React.useState<CompanySlugRecord | null>(null);
+  const [targetCompanyLoading, setTargetCompanyLoading] = React.useState(false);
 
   const [lang, setLang] = React.useState<LangCode>(() => {
     const saved = window.localStorage.getItem('kajghor_lang');
@@ -163,6 +166,10 @@ export default function App() {
   const [drawerOpen, setDrawerOpen] = React.useState(false);
   const [notifOpen, setNotifOpen] = React.useState(false);
   const [loadError, setLoadError] = React.useState('');
+  const [accessDeniedCompany, setAccessDeniedCompany] = React.useState<{
+    companyName: string;
+    slug: string;
+  } | null>(null);
 
   // Per-company workspace data
   const [settings, setSettings] = React.useState<CompanySettings>(DEFAULT_COMPANY_SETTINGS);
@@ -209,19 +216,24 @@ export default function App() {
     applyAppFavicon(branding);
   }, [branding]);
 
-  // Resolve requested /<slug> for branded login screens
+  // Resolve requested /<slug> for dedicated employee login screen
   React.useEffect(() => {
     if (!requestedSlug) {
       setTargetCompany(null);
+      setTargetCompanyLoading(false);
       return;
     }
     let alive = true;
+    setTargetCompanyLoading(true);
     resolveCompanyBySlug(requestedSlug)
       .then((rec) => {
         if (alive) setTargetCompany(rec);
       })
       .catch(() => {
         if (alive) setTargetCompany(null);
+      })
+      .finally(() => {
+        if (alive) setTargetCompanyLoading(false);
       });
     return () => {
       alive = false;
@@ -304,6 +316,7 @@ export default function App() {
     let alive = true;
     setMembershipsReady(false);
     setLoadError('');
+    setAccessDeniedCompany(null);
 
     (async () => {
       let list = await loadMemberships(authUser);
@@ -317,11 +330,20 @@ export default function App() {
           return;
         }
         try {
-          const joined = await joinCompanyBySlug({ slug: requestedSlug, user: authUser });
+          const result = await requestOrJoinCompanyBySlug({ slug: requestedSlug, user: authUser });
           if (!alive) return;
+          if (result.joinStatus === 'unauthorized') {
+            window.localStorage.removeItem(LAST_COMPANY_KEY);
+            setAccessDeniedCompany({
+              companyName: result.membership.companyName || requestedSlug,
+              slug: requestedSlug,
+            });
+            setActiveCompany(null);
+            return;
+          }
           list = await loadMemberships(authUser);
-          setActiveCompany(list.find((m) => m.companyId === joined.companyId) ?? joined);
-          window.localStorage.setItem(LAST_COMPANY_KEY, joined.companyId);
+          setActiveCompany(list.find((m) => m.companyId === result.membership.companyId) ?? result.membership);
+          window.localStorage.setItem(LAST_COMPANY_KEY, result.membership.companyId);
           return;
         } catch (err) {
           if (alive) {
@@ -447,6 +469,7 @@ export default function App() {
 
   const handleSwitchCompany = () => {
     clearWorkspaceData();
+    setAccessDeniedCompany(null);
     setActiveCompany(null);
     setDrawerOpen(false);
     window.localStorage.removeItem(LAST_COMPANY_KEY);
@@ -478,6 +501,7 @@ export default function App() {
 
   const handleLogout = async () => {
     window.localStorage.removeItem(LAST_COMPANY_KEY);
+    setAccessDeniedCompany(null);
     setActiveCompany(null);
     clearWorkspaceData();
     await logOutUser();
@@ -490,6 +514,13 @@ export default function App() {
     const unread = notifications.filter((n) => !n.isRead);
     await markNotificationsRead(activeCompany.companyId, unread.map((n) => n.id));
     setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
+  };
+
+  const clearAllNotifications = async () => {
+    if (!activeCompany || notifications.length === 0) return;
+    const ids = notifications.map((n) => n.id);
+    await clearNotifications(activeCompany.companyId, ids);
+    setNotifications([]);
   };
 
   const currentNav = NAV_ITEMS.find((i) => i.id === activeView) ?? NAV_ITEMS[0];
@@ -521,13 +552,33 @@ export default function App() {
   }
 
   if (!authUser) {
+    if (requestedSlug) {
+      return (
+        <ErrorBoundary>
+          <EmployeeLoginView
+            lang={lang}
+            theme={theme}
+            branding={branding}
+            slug={requestedSlug}
+            targetCompany={targetCompany}
+            companyLoading={targetCompanyLoading}
+            onGoToOwnerPortal={() => {
+              replaceCompanyUrl(null);
+              setRequestedSlug(null);
+              setTargetCompany(null);
+            }}
+            onToggleLang={() => setLang((l) => (l === 'bn' ? 'en' : 'bn'))}
+            onToggleTheme={() => setTheme((th) => (th === 'light' ? 'dark' : 'light'))}
+          />
+        </ErrorBoundary>
+      );
+    }
     return (
       <ErrorBoundary>
         <LoginView
           lang={lang}
           theme={theme}
           branding={branding}
-          targetCompany={targetCompany}
           onSelectSlug={handleSelectSlugFromLogin}
           onToggleLang={() => setLang((l) => (l === 'bn' ? 'en' : 'bn'))}
           onToggleTheme={() => setTheme((th) => (th === 'light' ? 'dark' : 'light'))}
@@ -540,6 +591,42 @@ export default function App() {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950 text-slate-500 text-sm">
         {t(lang, 'loading')}
+      </div>
+    );
+  }
+
+  if (!activeCompany && accessDeniedCompany) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950 p-6">
+        <div className="max-w-md w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 text-center space-y-4">
+          <div className="mx-auto w-12 h-12 rounded-xl flex items-center justify-center bg-red-50 dark:bg-red-950/50 text-red-600">
+            <Building2 className="w-6 h-6" />
+          </div>
+          <h1 className="text-lg font-semibold text-slate-900 dark:text-white">
+            {lang === 'bn' ? 'এই কোম্পানিতে আপনার অ্যাক্সেস নেই' : 'Access Not Granted'}
+          </h1>
+          <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+            {lang === 'bn'
+              ? `আপনার অ্যাকাউন্টটি "${accessDeniedCompany.companyName}" কোম্পানিতে যুক্ত করা হয়নি। অনুগ্রহ করে কোম্পানির অ্যাডমিনের সাথে যোগাযোগ করুন অথবা সঠিক লগইন তথ্য ব্যবহার করুন।`
+              : `Your account has not been added to "${accessDeniedCompany.companyName}". Please contact the company admin or sign in with an authorized account.`}
+          </p>
+          <div className="flex flex-wrap justify-center gap-2 pt-2">
+            <button
+              type="button"
+              onClick={handleSwitchCompany}
+              className="px-4 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-sm font-medium cursor-pointer"
+            >
+              {lang === 'bn' ? 'মালিক পোর্টালে যান' : 'Owner Portal'}
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleLogout()}
+              className="px-4 py-2 rounded-lg bg-slate-900 dark:bg-slate-800 text-white text-sm font-medium cursor-pointer"
+            >
+              {t(lang, 'logout')}
+            </button>
+          </div>
+        </div>
       </div>
     );
   }
@@ -760,17 +847,28 @@ export default function App() {
                 </button>
                 {notifOpen && (
                   <div className="absolute right-0 mt-2 w-80 max-w-[calc(100vw-2rem)] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-lg p-3 z-40 space-y-2">
-                    <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2">
+                    <div className="flex items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-2">
                       <span className="text-xs font-semibold">{t(lang, 'notifications')}</span>
-                      {unreadCount > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => void markAllRead()}
-                          className="text-[11px] font-medium text-orange-600 hover:underline cursor-pointer"
-                        >
-                          {t(lang, 'markAllRead')}
-                        </button>
-                      )}
+                      <div className="flex items-center gap-2">
+                        {unreadCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => void markAllRead()}
+                            className="text-[11px] font-medium text-orange-600 hover:underline cursor-pointer"
+                          >
+                            {t(lang, 'markAllRead')}
+                          </button>
+                        )}
+                        {notifications.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => void clearAllNotifications()}
+                            className="text-[11px] font-medium text-slate-500 hover:text-red-600 dark:hover:text-red-400 hover:underline cursor-pointer"
+                          >
+                            {lang === 'bn' ? 'মুছুন' : 'Clear'}
+                          </button>
+                        )}
+                      </div>
                     </div>
                     <div className="max-h-64 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
                       {notifications.slice(0, 12).map((n) => (
@@ -888,6 +986,11 @@ export default function App() {
                     lang={lang}
                     companyId={activeCompany.companyId}
                     companySlug={activeCompany.slug}
+                    companyOwnerUid={
+                      targetCompany && targetCompany.companyId === activeCompany.companyId
+                        ? targetCompany.ownerUid
+                        : (activeCompany.isOwner ? authUser.uid : undefined)
+                    }
                     profile={profile}
                     users={users}
                     directory={directory}

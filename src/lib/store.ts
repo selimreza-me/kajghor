@@ -24,6 +24,7 @@ import {
   type DirectoryMember,
   type EmployeeInvite,
   type Holiday,
+  type JoinCompanyResult,
   type LeaveRequest,
   type Notice,
   type NotificationType,
@@ -392,6 +393,7 @@ export async function fetchUserMemberships(uid: string): Promise<UserCompanyMemb
       role: 'admin',
       designation: 'Owner',
       isActive: c.is_active !== false,
+      isOwner: true,
       joinedAt: c.created_at,
     });
   }
@@ -407,10 +409,16 @@ export async function fetchUserMemberships(uid: string): Promise<UserCompanyMemb
       role: prev?.role === 'admin' ? 'admin' : ((m.role as UserRole) ?? 'employee'),
       designation: m.designation ?? prev?.designation ?? '',
       isActive: m.is_active !== false && c.is_active !== false,
+      isOwner: Boolean(prev?.isOwner),
       joinedAt: m.created_at ?? prev?.joinedAt,
     });
   }
   return Array.from(out.values());
+}
+
+export async function deleteCompany(companyId: string): Promise<void> {
+  const { error } = await supabase.from('companies').delete().eq('id', companyId);
+  if (error) handleDbError(error, OperationType.DELETE, `companies/${companyId}`);
 }
 
 export async function fetchCompanyById(companyId: string): Promise<Company | null> {
@@ -485,6 +493,7 @@ export async function createCompanyWorkspace(params: {
       role: (row?.role as UserRole) ?? 'admin',
       designation: row?.designation ?? 'Owner',
       isActive: row?.is_active !== false,
+      isOwner: true,
     };
   }
 
@@ -569,6 +578,7 @@ export async function createCompanyWorkspace(params: {
     role: 'admin',
     designation: 'Owner',
     isActive: true,
+    isOwner: true,
   };
 }
 
@@ -623,6 +633,12 @@ export async function joinCompanyBySlug(params: {
     if (rpcErr.code === 'P0002' || rpcErr.message.includes('COMPANY_NOT_FOUND')) {
       throw new Error('COMPANY_NOT_FOUND');
     }
+    if (
+      rpcErr.message.includes('NOT_AUTHORIZED') ||
+      rpcErr.message.includes('APPROVAL_PENDING')
+    ) {
+      throw new Error('NOT_AUTHORIZED');
+    }
     handleDbError(rpcErr, OperationType.CREATE, 'company_members');
   }
 
@@ -644,6 +660,18 @@ export async function joinCompanyBySlug(params: {
   const effectiveJoinDate = invite?.join_date || joinDate;
   const isActive = invite ? invite.is_active !== false : true;
   const assignedRole: UserRole = rec.ownerUid === uid ? 'admin' : 'employee';
+
+  if (rec.ownerUid !== uid && !invite) {
+    const { data: existingCheck } = await supabase
+      .from('company_members')
+      .select('uid, role, designation, is_active')
+      .eq('company_id', companyId)
+      .eq('uid', uid)
+      .maybeSingle();
+    if (!existingCheck) {
+      throw new Error('NOT_AUTHORIZED');
+    }
+  }
 
   const { data: existing, error: exErr } = await supabase
     .from('company_members')
@@ -692,6 +720,114 @@ export async function joinCompanyBySlug(params: {
     designation: existing?.designation ?? designation,
     isActive: existing ? existing.is_active !== false : isActive,
   };
+}
+
+export async function requestOrJoinCompanyBySlug(params: {
+  slug: string;
+  user: AppAuthUser;
+}): Promise<JoinCompanyResult> {
+  const cleanSlug = slugifyCompany(params.slug);
+  if (!cleanSlug) throw new Error('COMPANY_NOT_FOUND');
+
+  const rawEmail = (params.user.email ?? '').trim().toLowerCase();
+  const isPhoneAcct = rawEmail.endsWith('@phone.kajghor.app');
+  const email = isPhoneAcct ? '' : rawEmail;
+  const userPhone = params.user.phone?.trim() ?? '';
+  const fallbackName =
+    params.user.displayName?.trim() ||
+    userPhone ||
+    (email ? email.split('@')[0] : 'Team Member');
+  const avatarUrl = params.user.photoURL || GENERATED_ASSETS.avatarEmployee;
+  const joinDate = getDhakaDateStr();
+
+  const { data: rpcData, error: rpcErr } = await supabase.rpc('request_or_join_company_by_slug', {
+    p_slug: cleanSlug,
+    p_full_name: fallbackName,
+    p_email: email,
+    p_phone: userPhone,
+    p_avatar_url: avatarUrl,
+    p_join_date: joinDate,
+  });
+
+  if (!rpcErr) {
+    const row = Array.isArray(rpcData) ? rpcData[0] : rpcData;
+    if (!row) throw new Error('COMPANY_NOT_FOUND');
+    const rawStatus = String(row.join_status ?? 'unauthorized');
+    const joinStatus: JoinCompanyResult['joinStatus'] =
+      rawStatus === 'active'
+        ? 'active'
+        : rawStatus === 'disabled'
+          ? 'disabled'
+          : 'unauthorized';
+    return {
+      joinStatus,
+      membership: {
+        companyId: row.company_id,
+        companyName: row.company_name,
+        slug: row.slug,
+        industry: row.industry ?? '',
+        role: (row.role as UserRole) ?? 'employee',
+        designation: row.designation ?? 'Team Member',
+        isActive: row.is_active !== false,
+      },
+    };
+  }
+
+  const rpcMissing =
+    rpcErr.code === 'PGRST202' ||
+    rpcErr.code === '42883' ||
+    rpcErr.message.toLowerCase().includes('could not find the function');
+
+  if (!rpcMissing) {
+    if (rpcErr.code === 'P0002' || rpcErr.message.includes('COMPANY_NOT_FOUND')) {
+      throw new Error('COMPANY_NOT_FOUND');
+    }
+    if (rpcErr.message.includes('NOT_AUTHORIZED') || rpcErr.message.includes('APPROVAL_PENDING')) {
+      const rec = await resolveCompanyBySlug(cleanSlug);
+      return {
+        joinStatus: 'unauthorized',
+        membership: {
+          companyId: rec?.companyId ?? '',
+          companyName: rec?.name ?? cleanSlug,
+          slug: cleanSlug,
+          industry: rec?.industry ?? '',
+          role: 'employee',
+          designation: '',
+          isActive: false,
+        },
+      };
+    }
+    handleDbError(rpcErr, OperationType.GET, 'company_members');
+  }
+
+  // Fallback for older SQL schema before re-running supabase/schema.sql
+  try {
+    const membership = await joinCompanyBySlug(params);
+    return {
+      joinStatus: membership.isActive ? 'active' : 'disabled',
+      membership,
+    };
+  } catch (err) {
+    if (
+      err instanceof Error &&
+      (err.message.includes('NOT_AUTHORIZED') || err.message.includes('APPROVAL_PENDING'))
+    ) {
+      const rec = await resolveCompanyBySlug(cleanSlug);
+      return {
+        joinStatus: 'unauthorized',
+        membership: {
+          companyId: rec?.companyId ?? '',
+          companyName: rec?.name ?? cleanSlug,
+          slug: cleanSlug,
+          industry: rec?.industry ?? '',
+          role: 'employee',
+          designation: '',
+          isActive: false,
+        },
+      };
+    }
+    throw err;
+  }
 }
 
 export async function ensureCompanyMemberProfile(
@@ -849,6 +985,42 @@ export async function createDepartment(
   if (error) handleDbError(error, OperationType.CREATE, 'company_departments');
 }
 
+export async function updateDepartment(
+  companyId: string,
+  id: string,
+  payload: { name: string; nameBn: string },
+): Promise<void> {
+  const { error } = await supabase
+    .from('company_departments')
+    .update({
+      name: payload.name.trim().slice(0, 100),
+      name_bn: payload.nameBn.trim().slice(0, 100),
+    })
+    .eq('company_id', companyId)
+    .eq('id', id);
+  if (error) handleDbError(error, OperationType.UPDATE, `company_departments/${id}`);
+}
+
+export async function deleteDepartment(companyId: string, id: string): Promise<void> {
+  const { error } = await supabase
+    .from('company_departments')
+    .delete()
+    .eq('company_id', companyId)
+    .eq('id', id);
+  if (error) handleDbError(error, OperationType.DELETE, `company_departments/${id}`);
+
+  // Cleanly detach deleted department ID from referencing rows so no stale labels remain
+  await Promise.all([
+    supabase.from('company_members').update({ department_id: '' }).eq('company_id', companyId).eq('department_id', id),
+    supabase.from('company_directory').update({ department_id: '' }).eq('company_id', companyId).eq('department_id', id),
+    supabase.from('company_invites').update({ department_id: '' }).eq('company_id', companyId).eq('department_id', id),
+    supabase.from('company_tasks').update({ department_id: '' }).eq('company_id', companyId).eq('department_id', id),
+    supabase.from('content_items').update({ department_id: '' }).eq('company_id', companyId).eq('department_id', id),
+    supabase.from('shared_items').update({ department_id: '' }).eq('company_id', companyId).eq('department_id', id),
+    supabase.from('notices').update({ target_department_id: '' }).eq('company_id', companyId).eq('target_department_id', id),
+  ]);
+}
+
 export async function fetchDirectory(companyId: string): Promise<DirectoryMember[]> {
   const { data, error } = await supabase
     .from('company_directory')
@@ -916,6 +1088,32 @@ export async function updateMemberAdmin(
   if (dErr) handleDbError(dErr, OperationType.UPDATE, 'company_directory');
 }
 
+export async function removeCompanyMember(companyId: string, uid: string, email?: string): Promise<void> {
+  const { error: mErr } = await supabase
+    .from('company_members')
+    .delete()
+    .eq('company_id', companyId)
+    .eq('uid', uid);
+  if (mErr) handleDbError(mErr, OperationType.DELETE, `company_members/${uid}`);
+
+  const { error: dErr } = await supabase
+    .from('company_directory')
+    .delete()
+    .eq('company_id', companyId)
+    .eq('uid', uid);
+  if (dErr) handleDbError(dErr, OperationType.DELETE, `company_directory/${uid}`);
+
+  // Clean up any matching invite so a removed member cannot auto-rejoin
+  const cleanEmail = (email ?? '').trim().toLowerCase();
+  if (cleanEmail) {
+    await supabase
+      .from('company_invites')
+      .delete()
+      .eq('company_id', companyId)
+      .eq('email_key', encodeEmailKey(cleanEmail));
+  }
+}
+
 export async function fetchInvites(companyId: string, isAdminUser: boolean): Promise<EmployeeInvite[]> {
   if (!isAdminUser) return [];
   const { data, error } = await supabase
@@ -955,6 +1153,98 @@ export async function upsertInvite(
     created_by: payload.createdBy,
   });
   if (error) handleDbError(error, OperationType.CREATE, 'company_invites');
+}
+
+export async function deleteInvite(companyId: string, emailKey: string): Promise<void> {
+  const { error } = await supabase
+    .from('company_invites')
+    .delete()
+    .eq('company_id', companyId)
+    .eq('email_key', emailKey);
+  if (error) handleDbError(error, OperationType.DELETE, `company_invites/${emailKey}`);
+}
+
+export async function adminActivateCreatedMember(
+  companyId: string,
+  payload: {
+    uid: string;
+    email: string;
+    phone: string;
+    fullName: string;
+    designation: string;
+    departmentId: string;
+    role: UserRole;
+    joinDate: string;
+  },
+): Promise<{ activatedDirectly: boolean }> {
+  const { error } = await supabase.rpc('admin_activate_created_member', {
+    p_company_id: companyId,
+    p_uid: payload.uid,
+    p_email: payload.email.trim().toLowerCase(),
+    p_phone: payload.phone.trim().slice(0, 40),
+    p_full_name: payload.fullName.trim().slice(0, 120),
+    p_designation: payload.designation.trim().slice(0, 120),
+    p_department_id: payload.departmentId,
+    p_role: payload.role,
+    p_join_date: payload.joinDate,
+  });
+
+  if (!error) return { activatedDirectly: true };
+
+  const rpcMissing =
+    error.code === 'PGRST202' ||
+    error.code === '42883' ||
+    error.message.toLowerCase().includes('could not find the function');
+
+  if (!rpcMissing) {
+    handleDbError(error, OperationType.CREATE, 'company_members');
+  }
+
+  // Fallback when SQL migration hasn't been re-run yet
+  const { error: memErr } = await supabase.from('company_members').upsert({
+    company_id: companyId,
+    uid: payload.uid,
+    email: payload.email.trim().toLowerCase(),
+    phone: payload.phone.trim().slice(0, 40),
+    full_name: payload.fullName.trim().slice(0, 120),
+    avatar_url: '',
+    designation: payload.designation.trim().slice(0, 120),
+    department_id: payload.departmentId,
+    role: payload.role,
+    join_date: payload.joinDate,
+    is_active: true,
+  });
+  if (memErr) handleDbError(memErr, OperationType.CREATE, 'company_members');
+
+  const { error: dirErr } = await supabase.from('company_directory').upsert({
+    company_id: companyId,
+    uid: payload.uid,
+    full_name: payload.fullName.trim().slice(0, 120),
+    avatar_url: '',
+    designation: payload.designation.trim().slice(0, 120),
+    department_id: payload.departmentId,
+    role: payload.role,
+    join_date: payload.joinDate,
+    is_active: true,
+  });
+  if (dirErr) handleDbError(dirErr, OperationType.CREATE, 'company_directory');
+
+  return { activatedDirectly: false };
+}
+
+export async function adminResetMemberPassword(
+  companyId: string,
+  targetUid: string,
+  newPassword: string,
+): Promise<void> {
+  const { error } = await supabase.rpc('admin_reset_member_password', {
+    p_company_id: companyId,
+    p_target_uid: targetUid,
+    p_new_password: newPassword,
+  });
+  if (error) {
+    handleDbError(error, OperationType.UPDATE, `auth.users/${targetUid}`);
+  }
 }
 
 export async function fetchHolidays(companyId: string): Promise<Holiday[]> {
@@ -1116,6 +1406,20 @@ export async function addTaskComment(
     mentions: payload.mentions.slice(0, 20),
   });
   if (error) handleDbError(error, OperationType.CREATE, 'task_comments');
+}
+
+export async function deleteTaskComment(
+  companyId: string,
+  taskId: string,
+  commentId: string,
+): Promise<void> {
+  const { error } = await supabase
+    .from('task_comments')
+    .delete()
+    .eq('company_id', companyId)
+    .eq('task_id', taskId)
+    .eq('id', commentId);
+  if (error) handleDbError(error, OperationType.DELETE, `task_comments/${commentId}`);
 }
 
 export async function fetchTaskActivities(companyId: string, taskId: string): Promise<TaskActivity[]> {
@@ -1321,6 +1625,15 @@ export async function updateLeaveStatus(
   if (error) handleDbError(error, OperationType.UPDATE, 'leave_requests');
 }
 
+export async function deleteLeaveRequest(companyId: string, leaveId: string): Promise<void> {
+  const { error } = await supabase
+    .from('leave_requests')
+    .delete()
+    .eq('company_id', companyId)
+    .eq('id', leaveId);
+  if (error) handleDbError(error, OperationType.DELETE, `leave_requests/${leaveId}`);
+}
+
 export async function fetchSharedFolders(companyId: string): Promise<SharedFolder[]> {
   const { data, error } = await supabase
     .from('shared_folders')
@@ -1343,6 +1656,23 @@ export async function createSharedFolder(
     created_by: createdBy,
   });
   if (error) handleDbError(error, OperationType.CREATE, 'shared_folders');
+}
+
+export async function deleteSharedFolder(companyId: string, folderId: string): Promise<void> {
+  const { error } = await supabase
+    .from('shared_folders')
+    .delete()
+    .eq('company_id', companyId)
+    .eq('id', folderId);
+  if (error) handleDbError(error, OperationType.DELETE, `shared_folders/${folderId}`);
+
+  // Move items out of deleted folder to root instead of leaving dead folder_id
+  const { error: mvErr } = await supabase
+    .from('shared_items')
+    .update({ folder_id: '', updated_at: new Date().toISOString() })
+    .eq('company_id', companyId)
+    .eq('folder_id', folderId);
+  if (mvErr) console.warn('Folder item cleanup skipped:', mvErr.message);
 }
 
 export async function fetchSharedItemsScoped(companyId: string, _profile: UserProfile): Promise<SharedItem[]> {
@@ -1428,6 +1758,26 @@ export async function upsertPublicShare(
   if (itemErr) handleDbError(itemErr, OperationType.UPDATE, 'shared_items');
 }
 
+export async function revokePublicShare(
+  companyId: string,
+  itemId: string,
+  token: string,
+): Promise<void> {
+  const { error } = await supabase
+    .from('public_shares')
+    .delete()
+    .eq('company_id', companyId)
+    .eq('token', token);
+  if (error) handleDbError(error, OperationType.DELETE, `public_shares/${token}`);
+
+  const { error: itemErr } = await supabase
+    .from('shared_items')
+    .update({ public_token: '', updated_at: new Date().toISOString() })
+    .eq('company_id', companyId)
+    .eq('id', itemId);
+  if (itemErr) handleDbError(itemErr, OperationType.UPDATE, 'shared_items');
+}
+
 export async function fetchPublicShare(token: string): Promise<PublicShare | null> {
   const { data, error } = await supabase.rpc('get_public_share', { p_token: token });
   if (error) handleDbError(error, OperationType.GET, 'public_shares');
@@ -1502,6 +1852,16 @@ export async function markNotificationsRead(companyId: string, ids: string[]): P
     .eq('company_id', companyId)
     .in('id', ids);
   if (error) console.warn('Mark read failed:', error.message);
+}
+
+export async function clearNotifications(companyId: string, ids: string[]): Promise<void> {
+  if (ids.length === 0) return;
+  const { error } = await supabase
+    .from('notifications')
+    .delete()
+    .eq('company_id', companyId)
+    .in('id', ids);
+  if (error) console.warn('Clear notifications failed:', error.message);
 }
 
 export async function createNotification(

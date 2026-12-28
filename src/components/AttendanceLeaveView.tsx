@@ -1,7 +1,7 @@
 import React from 'react';
 import { Download, Printer, LogIn, LogOut, MapPin, Plus, Check, X, Trash2 } from 'lucide-react';
 import * as XLSX from 'xlsx';
-import { safeId, OperationType, handleDbError } from '../lib/supabase';
+import { safeId } from '../lib/supabase';
 import {
   countDaysInclusive,
   evaluateCheckInStatus,
@@ -17,6 +17,7 @@ import {
   createLeaveRequest,
   createNotification,
   deleteHoliday,
+  deleteLeaveRequest,
   updateAttendanceCheckout,
   updateLeaveStatus,
 } from '../lib/store';
@@ -71,6 +72,7 @@ export function AttendanceLeaveView({
   const [holTitle, setHolTitle] = React.useState('');
   const [holDate, setHolDate] = React.useState(getDhakaDateStr());
   const [holType, setHolType] = React.useState<'public' | 'company'>('public');
+  const [actionError, setActionError] = React.useState('');
 
   const today = getDhakaDateStr();
   const isMgrOrAdmin = profile.role === 'admin' || profile.role === 'manager';
@@ -107,7 +109,7 @@ export function AttendanceLeaveView({
       });
       await onRefresh();
     } catch (err) {
-      handleDbError(err, OperationType.CREATE, `attendance/${recordId}`);
+      setActionError(err instanceof Error ? err.message : String(err));
     } finally {
       setAttBusy(false);
     }
@@ -116,6 +118,7 @@ export function AttendanceLeaveView({
   const handleCheckOut = async () => {
     if (!myToday?.checkInAt) return;
     setAttBusy(true);
+    setActionError('');
     const now = new Date();
     const mins = Math.max(1, Math.round((now.getTime() - new Date(myToday.checkInAt).getTime()) / 60000));
     const status = evaluateCheckOutStatus(mins, myToday.status, settings);
@@ -129,7 +132,7 @@ export function AttendanceLeaveView({
       });
       await onRefresh();
     } catch (err) {
-      handleDbError(err, OperationType.UPDATE, `attendance/${myToday.id}`);
+      setActionError(err instanceof Error ? err.message : String(err));
     } finally {
       setAttBusy(false);
     }
@@ -168,13 +171,14 @@ export function AttendanceLeaveView({
       setReason('');
       await onRefresh();
     } catch (err) {
-      handleDbError(err, OperationType.CREATE, 'leave_requests');
+      setActionError(err instanceof Error ? err.message : String(err));
     } finally {
       setSavingLeave(false);
     }
   };
 
   const reviewLeave = async (lv: LeaveRequest, nextStatus: 'approved' | 'rejected') => {
+    setActionError('');
     try {
       await updateLeaveStatus(companyId, lv.id, {
         status: nextStatus,
@@ -196,13 +200,24 @@ export function AttendanceLeaveView({
       });
       await onRefresh();
     } catch (err) {
-      handleDbError(err, OperationType.UPDATE, `leave_requests/${lv.id}`);
+      setActionError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const removeLeave = async (lv: LeaveRequest) => {
+    setActionError('');
+    try {
+      await deleteLeaveRequest(companyId, lv.id);
+      await onRefresh();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err));
     }
   };
 
   const addHoliday = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!holTitle.trim()) return;
+    setActionError('');
     try {
       await createHoliday(companyId, {
         title: holTitle.trim().slice(0, 120),
@@ -213,16 +228,17 @@ export function AttendanceLeaveView({
       setHolTitle('');
       await onRefresh();
     } catch (err) {
-      handleDbError(err, OperationType.CREATE, 'company_holidays');
+      setActionError(err instanceof Error ? err.message : String(err));
     }
   };
 
   const removeHoliday = async (id: string) => {
+    setActionError('');
     try {
       await deleteHoliday(companyId, id);
       await onRefresh();
     } catch (err) {
-      handleDbError(err, OperationType.DELETE, `company_holidays/${id}`);
+      setActionError(err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -280,6 +296,14 @@ export function AttendanceLeaveView({
 
   return (
     <div className="space-y-5">
+      {actionError && (
+        <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300 flex items-center justify-between gap-2">
+          <span>{actionError}</span>
+          <button type="button" onClick={() => setActionError('')} className="p-0.5 cursor-pointer">
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800/80 rounded-lg overflow-x-auto">
           {([
@@ -449,48 +473,62 @@ export function AttendanceLeaveView({
                   <th className="py-3 px-4">{lang === 'bn' ? 'দিন' : 'Days'}</th>
                   <th className="py-3 px-4">{lang === 'bn' ? 'কারণ' : 'Reason'}</th>
                   <th className="py-3 px-4">{lang === 'bn' ? 'অবস্থা' : 'Status'}</th>
-                  {isMgrOrAdmin && <th className="py-3 px-4 text-right">{lang === 'bn' ? 'সিদ্ধান্ত' : 'Action'}</th>}
+                  <th className="py-3 px-4 text-right">{lang === 'bn' ? 'পদক্ষেপ' : 'Action'}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {leaves.map((lv) => (
-                  <tr key={lv.id}>
-                    <td className="py-3 px-4 font-medium">{lv.userName}</td>
-                    <td className="py-3 px-4 text-xs">{leaveTypeText(lv.leaveType)}</td>
-                    <td className="py-3 px-4 font-mono tabular-nums text-xs whitespace-nowrap">
-                      {lv.startDate} → {lv.endDate}
-                    </td>
-                    <td className="py-3 px-4 font-mono tabular-nums text-xs">{lv.totalDays}</td>
-                    <td className="py-3 px-4 text-xs text-slate-600 dark:text-slate-400 max-w-xs truncate">{lv.reason}</td>
-                    <td className={`py-3 px-4 text-xs font-medium ${lv.status === 'approved' ? 'text-emerald-600' : lv.status === 'rejected' ? 'text-red-600' : 'text-amber-600'}`}>
-                      {lv.status === 'approved' ? t(lang, 'leaveApproved') : lv.status === 'rejected' ? t(lang, 'leaveRejected') : t(lang, 'leavePending')}
-                    </td>
-                    {isMgrOrAdmin && (
-                      <td className="py-3 px-4 text-right whitespace-nowrap">
-                        {lv.status === 'pending' && (
-                          <div className="inline-flex gap-1">
-                            <button
-                              type="button"
-                              onClick={() => reviewLeave(lv, 'approved')}
-                              className="p-1.5 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/60 dark:text-emerald-400 cursor-pointer"
-                              title={t(lang, 'leaveApproved')}
-                            >
-                              <Check className="w-4 h-4" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => reviewLeave(lv, 'rejected')}
-                              className="p-1.5 rounded-lg bg-red-50 text-red-700 hover:bg-red-100 dark:bg-red-950/60 dark:text-red-400 cursor-pointer"
-                              title={t(lang, 'leaveRejected')}
-                            >
-                              <X className="w-4 h-4" />
-                            </button>
-                          </div>
-                        )}
+                {leaves.map((lv) => {
+                  const canDelete = profile.role === 'admin' || (lv.userId === profile.uid && lv.status === 'pending');
+                  return (
+                    <tr key={lv.id}>
+                      <td className="py-3 px-4 font-medium">{lv.userName}</td>
+                      <td className="py-3 px-4 text-xs">{leaveTypeText(lv.leaveType)}</td>
+                      <td className="py-3 px-4 font-mono tabular-nums text-xs whitespace-nowrap">
+                        {lv.startDate} → {lv.endDate}
                       </td>
-                    )}
-                  </tr>
-                ))}
+                      <td className="py-3 px-4 font-mono tabular-nums text-xs">{lv.totalDays}</td>
+                      <td className="py-3 px-4 text-xs text-slate-600 dark:text-slate-400 max-w-xs truncate">{lv.reason}</td>
+                      <td className={`py-3 px-4 text-xs font-medium ${lv.status === 'approved' ? 'text-emerald-600' : lv.status === 'rejected' ? 'text-red-600' : 'text-amber-600'}`}>
+                        {lv.status === 'approved' ? t(lang, 'leaveApproved') : lv.status === 'rejected' ? t(lang, 'leaveRejected') : t(lang, 'leavePending')}
+                      </td>
+                      <td className="py-3 px-4 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1">
+                          {isMgrOrAdmin && lv.status === 'pending' && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => reviewLeave(lv, 'approved')}
+                                className="p-1.5 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/60 dark:text-emerald-400 cursor-pointer"
+                                title={t(lang, 'leaveApproved')}
+                              >
+                                <Check className="w-4 h-4" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => reviewLeave(lv, 'rejected')}
+                                className="p-1.5 rounded-lg bg-red-50 text-red-700 hover:bg-red-100 dark:bg-red-950/60 dark:text-red-400 cursor-pointer"
+                                title={t(lang, 'leaveRejected')}
+                              >
+                                <X className="w-4 h-4" />
+                              </button>
+                            </>
+                          )}
+                          {canDelete && (
+                            <button
+                              type="button"
+                              onClick={() => void removeLeave(lv)}
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer"
+                              title={t(lang, 'delete')}
+                              aria-label={t(lang, 'delete')}
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
                 {leaves.length === 0 && (
                   <tr>
                     <td colSpan={7} className="py-8 text-center text-xs text-slate-500">

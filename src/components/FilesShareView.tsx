@@ -17,13 +17,13 @@ import {
   randomToken,
   hashSharePassword,
   safeHttpUrl,
-  OperationType,
-  handleDbError,
 } from '../lib/supabase';
 import {
   createSharedFolder,
   createSharedItem,
+  deleteSharedFolder,
   deleteSharedItem,
+  revokePublicShare,
   upsertPublicShare,
 } from '../lib/store';
 import { formatFileSize } from '../lib/dhaka';
@@ -85,16 +85,30 @@ export function FilesShareView({
   const [shareExpiry, setShareExpiry] = React.useState('');
   const [generatedUrl, setGeneratedUrl] = React.useState('');
   const [copied, setCopied] = React.useState(false);
+  const [actionError, setActionError] = React.useState('');
 
   const createFolder = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!folderName.trim()) return;
+    setActionError('');
     try {
       await createSharedFolder(companyId, folderName, profile.uid);
       setFolderName('');
       await onRefresh();
     } catch (err) {
-      handleDbError(err, OperationType.CREATE, 'shared_folders');
+      setActionError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const removeFolder = async (f: SharedFolder) => {
+    setActionError('');
+    try {
+      await deleteSharedFolder(companyId, f.id);
+      if (selectedFolder === f.id) setSelectedFolder('all');
+      if (folderId === f.id) setFolderId('');
+      await onRefresh();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -164,7 +178,7 @@ export function FilesShareView({
       setFileMeta(null);
       await onRefresh();
     } catch (err) {
-      handleDbError(err, OperationType.CREATE, 'shared_items');
+      setActionError(err instanceof Error ? err.message : String(err));
     } finally {
       setSaving(false);
     }
@@ -175,12 +189,14 @@ export function FilesShareView({
     setSharePw('');
     setShareExpiry('');
     setCopied(false);
+    setActionError('');
     setGeneratedUrl(it.publicToken ? `${window.location.origin}/?share=${it.publicToken}` : '');
   };
 
   const createPublicLink = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!shareTarget) return;
+    setActionError('');
     const token = shareTarget.publicToken || randomToken(28);
     const salt = sharePw.trim() ? randomToken(16) : '';
     const passwordHash = sharePw.trim() ? await hashSharePassword(sharePw.trim(), salt) : '';
@@ -204,10 +220,25 @@ export function FilesShareView({
         createdBy: profile.uid,
       });
       const url = `${window.location.origin}/?share=${token}`;
+      setShareTarget({ ...shareTarget, publicToken: token });
       setGeneratedUrl(url);
       await onRefresh();
     } catch (err) {
-      handleDbError(err, OperationType.WRITE, `public_shares/${token}`);
+      setActionError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleRevokePublicLink = async () => {
+    if (!shareTarget?.publicToken) return;
+    setActionError('');
+    try {
+      await revokePublicShare(companyId, shareTarget.id, shareTarget.publicToken);
+      setShareTarget({ ...shareTarget, publicToken: '' });
+      setGeneratedUrl('');
+      setCopied(false);
+      await onRefresh();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -219,11 +250,12 @@ export function FilesShareView({
   };
 
   const handleDelete = async (it: SharedItem) => {
+    setActionError('');
     try {
       await deleteSharedItem(companyId, it.id);
       await onRefresh();
     } catch (err) {
-      handleDbError(err, OperationType.DELETE, `shared_items/${it.id}`);
+      setActionError(err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -259,19 +291,31 @@ export function FilesShareView({
             {lang === 'bn' ? 'সব আইটেম' : 'All Items'}
           </button>
           {folders.map((f) => (
-            <button
-              key={f.id}
-              type="button"
-              onClick={() => setSelectedFolder(f.id)}
-              className={`w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-medium cursor-pointer ${
-                selectedFolder === f.id
-                  ? 'bg-orange-50 text-orange-700 dark:bg-orange-950/60 dark:text-orange-300'
-                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800'
-              }`}
-            >
-              <Folder className="w-4 h-4" />
-              <span className="truncate">{f.name}</span>
-            </button>
+            <div key={f.id} className="flex items-center gap-1 group">
+              <button
+                type="button"
+                onClick={() => setSelectedFolder(f.id)}
+                className={`flex-1 min-w-0 flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-medium cursor-pointer ${
+                  selectedFolder === f.id
+                    ? 'bg-orange-50 text-orange-700 dark:bg-orange-950/60 dark:text-orange-300'
+                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800'
+                }`}
+              >
+                <Folder className="w-4 h-4 shrink-0" />
+                <span className="truncate">{f.name}</span>
+              </button>
+              {(profile.role === 'admin' || f.createdBy === profile.uid) && (
+                <button
+                  type="button"
+                  onClick={() => void removeFolder(f)}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer shrink-0"
+                  title={t(lang, 'delete')}
+                  aria-label={t(lang, 'delete')}
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
           ))}
         </div>
 
@@ -293,6 +337,11 @@ export function FilesShareView({
 
       {/* Main list */}
       <div className="lg:col-span-9 space-y-4">
+        {actionError && (
+          <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300">
+            {actionError}
+          </div>
+        )}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <input
             type="search"
@@ -495,12 +544,23 @@ export function FilesShareView({
             {generatedUrl && (
               <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2">
                 <p className="text-xs font-mono break-all text-slate-700 dark:text-slate-300">{generatedUrl}</p>
-                <button type="button" onClick={copyLink} className={btnSecondaryCls + ' !py-1.5 !text-xs'}>
-                  {copied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
-                  {copied ? (lang === 'bn' ? 'কপি হয়েছে' : 'Copied') : lang === 'bn' ? 'লিংক কপি করুন' : 'Copy Link'}
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button type="button" onClick={copyLink} className={btnSecondaryCls + ' !py-1.5 !text-xs'}>
+                    {copied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                    {copied ? (lang === 'bn' ? 'কপি হয়েছে' : 'Copied') : lang === 'bn' ? 'লিংক কপি করুন' : 'Copy Link'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleRevokePublicLink()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-red-200 dark:border-red-900 text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    {lang === 'bn' ? 'লিংক বন্ধ করুন' : 'Disable Link'}
+                  </button>
+                </div>
               </div>
             )}
+            {actionError && <p className="text-xs text-red-600 dark:text-red-400">{actionError}</p>}
           </form>
         )}
       </Modal>

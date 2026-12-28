@@ -72,6 +72,7 @@ export interface UserCompanyMembership {
   role: UserRole;
   designation?: string;
   isActive: boolean;
+  isOwner?: boolean;
   joinedAt?: unknown;
 }
 
@@ -120,6 +121,11 @@ export interface EmployeeInvite {
   isActive: boolean;
   createdBy: string;
   createdAt?: unknown;
+}
+
+export interface JoinCompanyResult {
+  joinStatus: 'active' | 'disabled' | 'unauthorized';
+  membership: UserCompanyMembership;
 }
 
 export interface Department {

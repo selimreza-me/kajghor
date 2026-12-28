@@ -8,7 +8,6 @@ import {
   Pin,
   Sparkles,
 } from 'lucide-react';
-import { OperationType, handleDbError } from '../lib/supabase';
 import { createAttendanceRecord, updateAttendanceCheckout } from '../lib/store';
 import {
   evaluateCheckInStatus,
@@ -145,7 +144,7 @@ export function DashboardView({
       });
       await onRefresh();
     } catch (err) {
-      handleDbError(err, OperationType.CREATE, `attendance/${recordId}`);
+      setFeedback(err instanceof Error ? err.message : String(err));
     } finally {
       setAttBusy(false);
     }
@@ -169,7 +168,7 @@ export function DashboardView({
       });
       await onRefresh();
     } catch (err) {
-      handleDbError(err, OperationType.UPDATE, `attendance/${todayMyRecord.id}`);
+      setFeedback(err instanceof Error ? err.message : String(err));
     } finally {
       setAttBusy(false);
     }

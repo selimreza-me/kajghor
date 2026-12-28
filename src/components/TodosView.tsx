@@ -1,6 +1,6 @@
 import React from 'react';
 import { Plus, Trash2, CheckSquare, Square, Repeat, Edit3, Bell } from 'lucide-react';
-import { safeId, OperationType, handleDbError } from '../lib/supabase';
+import { safeId } from '../lib/supabase';
 import { upsertTodo, deleteTodo } from '../lib/store';
 import { getDhakaDateStr, nextRecurringDate, isOverdue } from '../lib/dhaka';
 import { t } from '../lib/i18n';
@@ -32,8 +32,10 @@ export function TodosView({
   const [checklist, setChecklist] = React.useState<TodoChecklistItem[]>([]);
   const [checkDraft, setCheckDraft] = React.useState('');
   const [saving, setSaving] = React.useState(false);
+  const [actionError, setActionError] = React.useState('');
 
   const openNew = () => {
+    setActionError('');
     setEditing(null);
     setTitle('');
     setNotes('');
@@ -47,6 +49,7 @@ export function TodosView({
   };
 
   const openEdit = (item: TodoItem) => {
+    setActionError('');
     setEditing(item);
     setTitle(item.title);
     setNotes(item.notes ?? '');
@@ -70,6 +73,7 @@ export function TodosView({
     e.preventDefault();
     if (!title.trim()) return;
     setSaving(true);
+    setActionError('');
     try {
       await upsertTodo(companyId, {
         id: editing ? editing.id : safeId('todo'),
@@ -86,7 +90,7 @@ export function TodosView({
       setModalOpen(false);
       await onRefresh();
     } catch (err) {
-      handleDbError(err, editing ? OperationType.UPDATE : OperationType.CREATE, 'company_todos');
+      setActionError(err instanceof Error ? err.message : String(err));
     } finally {
       setSaving(false);
     }
@@ -94,6 +98,7 @@ export function TodosView({
 
   const toggleComplete = async (item: TodoItem) => {
     const nextDone = !item.isCompleted;
+    setActionError('');
     try {
       await upsertTodo(companyId, {
         id: item.id,
@@ -123,12 +128,13 @@ export function TodosView({
       }
       await onRefresh();
     } catch (err) {
-      handleDbError(err, OperationType.UPDATE, `company_todos/${item.id}`);
+      setActionError(err instanceof Error ? err.message : String(err));
     }
   };
 
   const toggleChecklistRow = async (item: TodoItem, chkId: string) => {
     const updated = (item.checklist ?? []).map((c) => (c.id === chkId ? { ...c, done: !c.done } : c));
+    setActionError('');
     try {
       await upsertTodo(companyId, {
         id: item.id,
@@ -144,16 +150,17 @@ export function TodosView({
       });
       await onRefresh();
     } catch (err) {
-      handleDbError(err, OperationType.UPDATE, `company_todos/${item.id}`);
+      setActionError(err instanceof Error ? err.message : String(err));
     }
   };
 
   const handleDelete = async (id: string) => {
+    setActionError('');
     try {
       await deleteTodo(companyId, id);
       await onRefresh();
     } catch (err) {
-      handleDbError(err, OperationType.DELETE, `company_todos/${id}`);
+      setActionError(err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -201,6 +208,15 @@ export function TodosView({
           {lang === 'bn' ? 'নতুন টু-ডু' : 'New To-Do'}
         </button>
       </div>
+
+      {actionError && !modalOpen && (
+        <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300 flex items-center justify-between gap-2">
+          <span>{actionError}</span>
+          <button type="button" onClick={() => setActionError('')} className="underline shrink-0 cursor-pointer">
+            {lang === 'bn' ? 'বন্ধ' : 'Dismiss'}
+          </button>
+        </div>
+      )}
 
       {filtered.length === 0 ? (
         <EmptyState
@@ -436,6 +452,10 @@ export function TodosView({
               ))}
             </div>
           </div>
+
+          {actionError && (
+            <p className="text-xs text-red-600 dark:text-red-400">{actionError}</p>
+          )}
 
           <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
             <button type="button" onClick={() => setModalOpen(false)} className={btnSecondaryCls}>
