@@ -1,5 +1,22 @@
 import React from 'react';
-import { Download, Check, Globe, Moon, Sun, Copy } from 'lucide-react';
+import {
+  Download,
+  Check,
+  Globe,
+  Moon,
+  Sun,
+  Copy,
+  Settings,
+  BookOpen,
+  Sparkles,
+  Building2,
+  UserPlus,
+  KeyRound,
+  Kanban,
+  Clock,
+  FolderOpen,
+  ShieldCheck,
+} from 'lucide-react';
 import { saveCompanySettings, updateMemberProfile } from '../lib/store';
 import { buildCompanyUrl } from '../lib/dhaka';
 import { t } from '../lib/i18n';
@@ -64,6 +81,7 @@ export function SettingsView({
   const [orgSaved, setOrgSaved] = React.useState(false);
   const [orgError, setOrgError] = React.useState('');
 
+  const [activeTab, setActiveTab] = React.useState<'general' | 'guide'>('general');
   const [copiedUrl, setCopiedUrl] = React.useState(false);
 
   const companyLoginUrl = buildCompanyUrl(companySlug);
@@ -144,10 +162,126 @@ export function SettingsView({
     ? ['রবি', 'সোম', 'মঙ্গল', 'বুধ', 'বৃহঃ', 'শুক্র', 'শনি']
     : ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
+  const adminGuideSteps = lang === 'bn'
+    ? [
+        {
+          icon: Sparkles,
+          title: 'প্রথম শুরু ও নমুনা তথ্য যোগ করুন',
+          body: 'প্রথমবার ড্যাশবোর্ডে গিয়ে "নমুনা তথ্য যোগ করুন" বাটনে ক্লিক করলে ডিপার্টমেন্ট, টাস্ক ও নোটিশ স্বয়ংক্রিয়ভাবে তৈরি হবে। এরপর "সাধারণ সেটিংস" থেকে কোম্পানির নাম, অফিসের সময় ও সাপ্তাহিক ছুটির দিন আপনার মতো করে সাজিয়ে নিন।',
+        },
+        {
+          icon: Building2,
+          title: 'ডিপার্টমেন্ট তৈরি ও পরিচালনা',
+          body: '"কর্মী ও টিম" পেজ থেকে আপনার কোম্পানির প্রয়োজন অনুযায়ী ডিপার্টমেন্ট যোগ করুন। যেকোনো সময় ডিপার্টমেন্টের নাম পরিবর্তন বা মুছে ফেলা যাবে।',
+        },
+        {
+          icon: UserPlus,
+          title: 'নতুন কর্মী যোগ ও লগইন তথ্য দেওয়া',
+          body: '"কর্মী ও টিম" পেজের "নতুন কর্মী যোগ করুন" বাটনে ক্লিক করে কর্মীর নাম, ইমেইল বা ফোন নম্বর, পাসওয়ার্ড, পদবি, ডিপার্টমেন্ট ও রোল (Employee / Manager / Admin) সেট করুন। অ্যাকাউন্ট তৈরি হলে সাথে সাথেই একটি কপি কার্ড আসবে—সেখান থেকে ইমেইল/ফোন, পাসওয়ার্ড ও কর্মীদের আলাদা লগইন লিংক কপি করে কর্মীকে পাঠিয়ে দিন।',
+        },
+        {
+          icon: KeyRound,
+          title: 'কর্মীর পাসওয়ার্ড পরিবর্তন ও রিমুভ',
+          body: 'কোনো কর্মী পাসওয়ার্ড ভুলে গেলে "কর্মী ও টিম" পেজে তার নামের পাশে Edit বাটনে ক্লিক করে নতুন পাসওয়ার্ড সেট করে দিতে পারবেন। কোনো কর্মী চাকরি ছেড়ে দিলে Edit বা সরাসরি Remove বাটন থেকে রিমুভ করলে সাথে সাথে তার প্রবেশ বন্ধ হয়ে যাবে।',
+        },
+        {
+          icon: Kanban,
+          title: 'কাজ, কনটেন্ট ক্যালেন্ডার ও নোটিশ',
+          body: '"টাস্ক বোর্ড" থেকে কর্মীদের কাজ ভাগ করে দিন এবং সময়সীমা ও মন্তব্যের মাধ্যমে অগ্রগতি দেখুন। "কনটেন্ট ক্যালেন্ডার"-এ সোশ্যাল মিডিয়া পোস্টের পরিকল্পনা রাখুন এবং "নোটিশ বোর্ড" থেকে পুরো কোম্পানি বা নির্দিষ্ট ডিপার্টমেন্টে জরুরি ঘোষণা দিন।',
+        },
+        {
+          icon: Clock,
+          title: 'হাজিরা, ছুটি ও রিপোর্ট দেখা',
+          body: 'কর্মীরা প্রতিদিন অফিসের সময় অনুযায়ী (Asia/Dhaka) চেক-ইন ও চেক-আউট করবে। "হাজিরা ও ছুটি" পেজ থেকে অ্যাডমিন বা ম্যানেজার ছুটির আবেদন অনুমোদন বা বাতিল করতে পারবেন এবং "রিপোর্ট" পেজে কাজের ও উপস্থিতির সারসংক্ষেপ দেখা যাবে।',
+        },
+        {
+          icon: FolderOpen,
+          title: 'ফাইল সংরক্ষণ ও নিরাপদ শেয়ার লিংক',
+          body: '"শেয়ার ও ফাইল" পেজে ফোল্ডার তৈরি করে দরকারি ফাইল বা লিংক দলের সবার জন্য অথবা নির্দিষ্ট ডিপার্টমেন্টের জন্য রাখুন। বাইরের কোনো ক্লায়েন্টকে ফাইল বা লিংক পাঠাতে পাসওয়ার্ড ও মেয়াদ দিয়ে Share Link তৈরি করুন।',
+        },
+        {
+          icon: ShieldCheck,
+          title: 'ব্যাকআপ ও সহজ নিরাপত্তা টিপস',
+          body: 'নিয়মিত "সাধারণ সেটিংস" থেকে "ব্যাকআপ ডাউনলোড" বাটনে ক্লিক করে গুরুত্বপূর্ণ তথ্যের কপি সংরক্ষণ করুন। আপনার অ্যাডমিন পাসওয়ার্ড কারো সাথে শেয়ার করবেন না এবং কর্মীদের লগইন লিংক শুধু আপনার টিমের সদস্যদেরই দিন—কারণ কর্মীরা নিজেরা অ্যাকাউন্ট খুলতে পারবে না, শুধু অ্যাডমিন যুক্ত করলেই লগইন করতে পারবে।',
+        },
+      ]
+    : [
+        {
+          icon: Sparkles,
+          title: 'Get Started with Starter Data',
+          body: 'On your first visit to the Dashboard, click "Add Starter Workspace Data" to automatically set up sample departments, tasks, and notices. Then open "General Settings" to update your company name, office hours, and weekly off days.',
+        },
+        {
+          icon: Building2,
+          title: 'Create & Manage Departments',
+          body: 'Go to "Employees" to add departments for your company. You can rename or remove any department whenever your team structure changes.',
+        },
+        {
+          icon: UserPlus,
+          title: 'Create Employee Accounts & Share Login',
+          body: 'In "Employees", click "Add Employee" to set the employee’s name, email or phone, password, designation, department, and role (Employee / Manager / Admin). A copy card appears immediately—copy the email/phone, password, and the dedicated Employee Login Link and share them with your teammate.',
+        },
+        {
+          icon: KeyRound,
+          title: 'Reset Passwords & Remove Employees',
+          body: 'If an employee forgets their password, open Edit next to their name and set a new password anytime. When someone leaves your company, remove them from Edit or the Remove button to revoke workspace access immediately.',
+        },
+        {
+          icon: Kanban,
+          title: 'Tasks, Content Calendar & Notices',
+          body: 'Assign tasks with deadlines and track progress via comments inside "Tasks". Plan posts in "Content Calendar" and publish or pin announcements for the whole company or a specific department in "Notices".',
+        },
+        {
+          icon: Clock,
+          title: 'Attendance, Leave & Reports',
+          body: 'Employees check in and out based on your Asia/Dhaka office hours. Admins and Managers can approve or decline leave requests inside "Attendance & Leave" and review summaries in "Reports".',
+        },
+        {
+          icon: FolderOpen,
+          title: 'Files & Password-Protected Share Links',
+          body: 'Organize internal files and links in folders inside "Share & Files", visible to everyone or selected departments/members. For external clients, generate a Share Link with an optional password and expiry date.',
+        },
+        {
+          icon: ShieldCheck,
+          title: 'Backups & Simple Security Tips',
+          body: 'Download a JSON backup regularly from "General Settings" to keep a copy of your workspace records. Keep your admin password private and share the employee login link only with your team—employees cannot self-register without an admin adding them first.',
+        },
+      ];
+
   return (
     <div className="space-y-6 max-w-4xl">
-      {/* My Profile */}
-      <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 lg:p-6 space-y-4">
+      {/* Settings Section Tabs */}
+      <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+        <button
+          type="button"
+          onClick={() => setActiveTab('general')}
+          className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+            activeTab === 'general'
+              ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+          }`}
+        >
+          <Settings className="w-4 h-4" />
+          {lang === 'bn' ? 'সাধারণ সেটিংস' : 'General Settings'}
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('guide')}
+          className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+            activeTab === 'guide'
+              ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+          }`}
+        >
+          <BookOpen className="w-4 h-4" />
+          {lang === 'bn' ? 'ব্যবহার নির্দেশিকা' : 'User Guide'}
+        </button>
+      </div>
+
+      {activeTab === 'general' && (
+        <>
+          {/* My Profile */}
+          <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 lg:p-6 space-y-4">
         <div className="flex items-center justify-between gap-4 border-b border-slate-100 dark:border-slate-800 pb-3">
           <h3 className="text-base font-semibold">{lang === 'bn' ? 'আমার প্রোফাইল' : 'My Profile'}</h3>
           <div className="flex items-center gap-2">
@@ -276,35 +410,66 @@ export function SettingsView({
           </form>
         </section>
       )}
+        </>
+      )}
 
-      {/* Beginner guide */}
-      <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 lg:p-6 space-y-2.5 text-sm text-slate-600 dark:text-slate-400">
-        <h3 className="text-base font-semibold text-slate-900 dark:text-white">
-          {lang === 'bn' ? 'সহজ ব্যবহার ও অনলাইনে পাবলিশ নির্দেশিকা' : 'Quick Setup & Publish Guide'}
-        </h3>
-        <ol className="list-decimal list-inside space-y-1.5 leading-relaxed">
-          <li>
-            {lang === 'bn'
-              ? 'প্রথমবার ড্যাশবোর্ডে গিয়ে "নমুনা তথ্য যোগ করুন" বাটনে ক্লিক করলে ডিপার্টমেন্ট, টাস্ক ও নোটিশ স্বয়ংক্রিয়ভাবে তৈরি হবে।'
-              : 'Click "Add Starter Workspace Data" on Dashboard to populate departments, tasks, and notices.'}
-          </li>
-          <li>
-            {lang === 'bn'
-              ? '"কর্মী ও টিম" পেজ থেকে আপনার টিম মেম্বারদের ইমেইল, পদবি ও রোল (Manager/Employee) যুক্ত করুন।'
-              : 'Pre-register teammates with their email, designation, and role inside Employees.'}
-          </li>
-          <li>
-            {lang === 'bn'
-              ? 'বাইরের কাউকে ফাইল/লিংক দিতে "শেয়ার ও ফাইল" পেজ থেকে Password ও মেয়াদ দিয়ে Share Link তৈরি করুন।'
-              : 'Use Share & Files to generate external password-protected links with optional expiry.'}
-          </li>
-          <li>
-            {lang === 'bn'
-              ? 'অ্যাপটি GitHub ও Vercel-এ পাবলিশ করা থাকলে Supabase Dashboard-এ নিরাপত্তা নিয়ম (RLS) ও Authentication URL নিয়মিত পর্যালোচনা করুন।'
-              : 'When deployed via GitHub and Vercel, periodically review RLS policies and Authentication URLs in Supabase Dashboard.'}
-          </li>
-        </ol>
-      </section>
+      {activeTab === 'guide' && (
+        <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 lg:p-6 space-y-5">
+          <div className="border-b border-slate-100 dark:border-slate-800 pb-4 space-y-1">
+            <h3 className="text-base font-semibold text-slate-900 dark:text-white flex items-center gap-2">
+              <BookOpen className="w-4 h-4 text-orange-600" />
+              {lang === 'bn' ? 'কোম্পানি অ্যাডমিনের ব্যবহার নির্দেশিকা' : 'Company Admin User Guide'}
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+              {lang === 'bn'
+                ? 'কাজঘর সহজে পরিচালনার জন্য নিচের ধাপগুলো অনুসরণ করুন।'
+                : 'Follow these steps to set up and manage your team workspace smoothly.'}
+            </p>
+          </div>
+
+          <div className="p-3.5 rounded-xl bg-orange-50/70 dark:bg-orange-950/30 border border-orange-200 dark:border-orange-900/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="min-w-0 space-y-0.5">
+              <p className="text-xs font-medium text-slate-700 dark:text-slate-200">
+                {lang === 'bn'
+                  ? 'কর্মীদের আলাদা লগইন লিংক (ইমেইল ও পাসওয়ার্ডের সাথে শেয়ার করুন):'
+                  : 'Employee Login Link (share along with email & password):'}
+              </p>
+              <p className="text-xs font-mono text-orange-700 dark:text-orange-400 break-all">
+                {companyLoginUrl}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void copyLoginUrl()}
+              className={btnSecondaryCls + ' !py-1.5 !px-3 !text-xs shrink-0'}
+            >
+              {copiedUrl ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+              {copiedUrl ? t(lang, 'copied') : t(lang, 'copyLoginLink')}
+            </button>
+          </div>
+
+          <div className="divide-y divide-slate-100 dark:divide-slate-800">
+            {adminGuideSteps.map((step, idx) => {
+              const Icon = step.icon;
+              return (
+                <div key={step.title} className="py-4 first:pt-1 last:pb-1 flex items-start gap-3.5">
+                  <div className="w-9 h-9 rounded-lg bg-slate-100 dark:bg-slate-800 text-orange-600 dark:text-orange-400 flex items-center justify-center shrink-0 mt-0.5">
+                    <Icon className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0 space-y-1">
+                    <h4 className="text-sm font-semibold text-slate-900 dark:text-white">
+                      {idx + 1}. {step.title}
+                    </h4>
+                    <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+                      {step.body}
+                    </p>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
     </div>
   );
 }

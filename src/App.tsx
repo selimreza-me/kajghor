@@ -523,7 +523,24 @@ export default function App() {
     setNotifications([]);
   };
 
-  const currentNav = NAV_ITEMS.find((i) => i.id === activeView) ?? NAV_ITEMS[0];
+  const canViewEmployees = (profile?.role ?? activeCompany?.role) !== 'employee';
+  const visibleNavItems = React.useMemo(
+    () => (canViewEmployees ? NAV_ITEMS : NAV_ITEMS.filter((i) => i.id !== 'employees')),
+    [canViewEmployees],
+  );
+
+  React.useEffect(() => {
+    if (profile?.role === 'employee' && activeView === 'employees') {
+      setActiveView('dashboard');
+    }
+  }, [profile, activeView]);
+
+  const handleNavigate = (view: ViewId) => {
+    if (view === 'employees' && !canViewEmployees) return;
+    setActiveView(view);
+  };
+
+  const currentNav = visibleNavItems.find((i) => i.id === activeView) ?? visibleNavItems[0];
 
   if (shareToken) {
     return (
@@ -724,7 +741,7 @@ export default function App() {
       </div>
 
       <nav className="flex-1 overflow-y-auto p-3 space-y-1">
-        {NAV_ITEMS.map((item) => {
+        {visibleNavItems.map((item) => {
           const Icon = item.icon;
           const active = activeView === item.id;
           return (
@@ -876,7 +893,7 @@ export default function App() {
                           key={n.id}
                           type="button"
                           onClick={() => {
-                            if (n.linkView) setActiveView(n.linkView as ViewId);
+                            if (n.linkView) handleNavigate(n.linkView as ViewId);
                             setNotifOpen(false);
                           }}
                           className="w-full text-left py-2.5 space-y-0.5 hover:opacity-80 cursor-pointer"
@@ -921,7 +938,7 @@ export default function App() {
                     contentItems={contentItems}
                     notices={notices}
                     notifications={notifications}
-                    onNavigate={setActiveView}
+                    onNavigate={handleNavigate}
                     onRefresh={refreshAll}
                     onSeedStarter={handleSeedStarter}
                   />
@@ -981,7 +998,7 @@ export default function App() {
                     onRefresh={refreshAll}
                   />
                 )}
-                {activeView === 'employees' && (
+                {activeView === 'employees' && profile.role !== 'employee' && (
                   <EmployeesView
                     lang={lang}
                     companyId={activeCompany.companyId}
