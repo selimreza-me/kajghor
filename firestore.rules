@@ -1,0 +1,810 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwnerUid(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isPlatformOwner() {
+      return isSignedIn() &&
+        'email' in request.auth.token &&
+        request.auth.token.email is string &&
+        request.auth.token.email.lower() == 'selimreza.dev@gmail.com';
+    }
+
+    function companyExists(companyId) {
+      return exists(/databases/$(database)/documents/companies/$(companyId));
+    }
+
+    function isCompanyOwner(companyId) {
+      return isSignedIn() &&
+        companyExists(companyId) &&
+        get(/databases/$(database)/documents/companies/$(companyId)).data.ownerUid == request.auth.uid;
+    }
+
+    function memberPathExists(companyId, uid) {
+      return exists(/databases/$(database)/documents/companies/$(companyId)/members/$(uid));
+    }
+
+    function memberDoc(companyId, uid) {
+      return get(/databases/$(database)/documents/companies/$(companyId)/members/$(uid)).data;
+    }
+
+    function isCompanyAdmin(companyId) {
+      return isCompanyOwner(companyId) || (
+        isSignedIn() &&
+        memberPathExists(companyId, request.auth.uid) &&
+        memberDoc(companyId, request.auth.uid).role == 'admin' &&
+        memberDoc(companyId, request.auth.uid).isActive == true
+      );
+    }
+
+    function isCompanyManager(companyId) {
+      return isSignedIn() &&
+        memberPathExists(companyId, request.auth.uid) &&
+        memberDoc(companyId, request.auth.uid).role == 'manager' &&
+        memberDoc(companyId, request.auth.uid).isActive == true;
+    }
+
+    function isCompanyManagerOrAdmin(companyId) {
+      return isCompanyAdmin(companyId) || isCompanyManager(companyId);
+    }
+
+    function isCompanyMember(companyId) {
+      return isCompanyOwner(companyId) || (
+        isSignedIn() &&
+        memberPathExists(companyId, request.auth.uid) &&
+        memberDoc(companyId, request.auth.uid).isActive == true
+      );
+    }
+
+    function myDepartmentId(companyId) {
+      return memberPathExists(companyId, request.auth.uid) ? memberDoc(companyId, request.auth.uid).departmentId : '';
+    }
+
+    function isOptString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptBool(data, key) {
+      return !(key in data) || (data[key] is bool);
+    }
+
+    function isOptNumber(data, key, minVal, maxVal) {
+      return !(key in data) || (data[key] is number && data[key] >= minVal && data[key] <= maxVal);
+    }
+
+    function isStrList(val, maxSize) {
+      return val is list && val.size() <= maxSize && (val.size() == 0 || val[0] is string);
+    }
+
+    // Entity validators
+    function isValidCompany(d) {
+      return d.keys().hasAll(['name', 'slug', 'ownerUid', 'isActive', 'createdAt', 'updatedAt']) &&
+        d.keys().hasOnly(['name', 'slug', 'industry', 'ownerUid', 'accentColor', 'isActive', 'createdAt', 'updatedAt']) &&
+        d.name is string && d.name.size() >= 1 && d.name.size() <= 120 &&
+        d.slug is string && d.slug.size() >= 2 && d.slug.size() <= 64 && d.slug.matches('^[a-z0-9\\-]+$') &&
+        isOptString(d, 'industry', 80) &&
+        d.ownerUid is string && d.ownerUid.size() <= 128 &&
+        isOptString(d, 'accentColor', 20) &&
+        d.isActive is bool &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidAppBranding(d) {
+      return d.keys().hasAll(['ownerUid', 'updatedAt']) &&
+        d.keys().hasOnly(['ownerUid', 'brandNameBn', 'brandNameEn', 'logoDataUrl', 'logoUrl', 'updatedAt']) &&
+        d.ownerUid is string && d.ownerUid.size() >= 1 && d.ownerUid.size() <= 128 &&
+        isOptString(d, 'brandNameBn', 80) &&
+        isOptString(d, 'brandNameEn', 80) &&
+        isOptString(d, 'logoDataUrl', 250000) &&
+        isOptString(d, 'logoUrl', 500) &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidCompanySlug(d) {
+      return d.keys().hasAll(['companyId', 'name', 'ownerUid', 'isActive', 'createdAt']) &&
+        d.keys().hasOnly(['companyId', 'name', 'industry', 'ownerUid', 'isActive', 'createdAt']) &&
+        d.companyId is string && d.companyId.size() <= 128 &&
+        d.name is string && d.name.size() >= 1 && d.name.size() <= 120 &&
+        isOptString(d, 'industry', 80) &&
+        d.ownerUid is string && d.ownerUid.size() <= 128 &&
+        d.isActive is bool &&
+        d.createdAt is timestamp;
+    }
+
+    function isValidMembership(d) {
+      return d.keys().hasAll(['companyId', 'companyName', 'slug', 'role', 'isActive', 'joinedAt']) &&
+        d.keys().hasOnly(['companyId', 'companyName', 'slug', 'industry', 'role', 'designation', 'isActive', 'joinedAt']) &&
+        d.companyId is string && d.companyId.size() <= 128 &&
+        d.companyName is string && d.companyName.size() >= 1 && d.companyName.size() <= 120 &&
+        d.slug is string && d.slug.size() >= 2 && d.slug.size() <= 64 &&
+        isOptString(d, 'industry', 80) &&
+        d.role in ['admin', 'manager', 'employee'] &&
+        isOptString(d, 'designation', 120) &&
+        d.isActive is bool &&
+        d.joinedAt is timestamp;
+    }
+
+    function isValidMemberProfile(d) {
+      return d.keys().hasAll(['uid', 'email', 'fullName', 'role', 'isActive', 'createdAt', 'updatedAt']) &&
+        d.keys().hasOnly([
+          'uid', 'email', 'phone', 'fullName', 'avatarUrl', 'designation',
+          'departmentId', 'role', 'joinDate', 'isActive',
+          'annualLeaveQuota', 'sickLeaveQuota', 'casualLeaveQuota',
+          'preferredLang', 'preferredTheme', 'createdAt', 'updatedAt'
+        ]) &&
+        d.uid is string && d.uid.size() <= 128 &&
+        d.email is string && d.email.size() <= 200 &&
+        d.fullName is string && d.fullName.size() >= 1 && d.fullName.size() <= 120 &&
+        d.role in ['admin', 'manager', 'employee'] &&
+        d.isActive is bool &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp &&
+        isOptString(d, 'phone', 40) &&
+        isOptString(d, 'avatarUrl', 500) &&
+        isOptString(d, 'designation', 120) &&
+        isOptString(d, 'departmentId', 128) &&
+        isOptString(d, 'joinDate', 20) &&
+        isOptNumber(d, 'annualLeaveQuota', 0, 365) &&
+        isOptNumber(d, 'sickLeaveQuota', 0, 365) &&
+        isOptNumber(d, 'casualLeaveQuota', 0, 365) &&
+        (!('preferredLang' in d) || d.preferredLang in ['bn', 'en']) &&
+        (!('preferredTheme' in d) || d.preferredTheme in ['light', 'dark']);
+    }
+
+    function isValidDirectoryMember(d) {
+      return d.keys().hasAll(['uid', 'fullName', 'role', 'isActive', 'updatedAt']) &&
+        d.keys().hasOnly([
+          'uid', 'fullName', 'avatarUrl', 'designation', 'departmentId',
+          'role', 'joinDate', 'isActive', 'updatedAt'
+        ]) &&
+        d.uid is string && d.uid.size() <= 128 &&
+        d.fullName is string && d.fullName.size() >= 1 && d.fullName.size() <= 120 &&
+        d.role in ['admin', 'manager', 'employee'] &&
+        d.isActive is bool &&
+        d.updatedAt is timestamp &&
+        isOptString(d, 'avatarUrl', 500) &&
+        isOptString(d, 'designation', 120) &&
+        isOptString(d, 'departmentId', 128) &&
+        isOptString(d, 'joinDate', 20);
+    }
+
+    function isValidInvite(d) {
+      return d.keys().hasAll(['email', 'fullName', 'role', 'isActive', 'createdBy', 'createdAt']) &&
+        d.keys().hasOnly([
+          'email', 'fullName', 'phone', 'designation', 'departmentId',
+          'role', 'joinDate', 'isActive', 'createdBy', 'createdAt'
+        ]) &&
+        d.email is string && d.email.size() <= 200 &&
+        d.fullName is string && d.fullName.size() >= 1 && d.fullName.size() <= 120 &&
+        d.role in ['admin', 'manager', 'employee'] &&
+        d.isActive is bool &&
+        d.createdBy is string && d.createdBy.size() <= 128 &&
+        d.createdAt is timestamp &&
+        isOptString(d, 'phone', 40) &&
+        isOptString(d, 'designation', 120) &&
+        isOptString(d, 'departmentId', 128) &&
+        isOptString(d, 'joinDate', 20);
+    }
+
+    function isValidDepartment(d) {
+      return d.keys().hasAll(['name', 'nameBn', 'createdAt']) &&
+        d.keys().hasOnly(['name', 'nameBn', 'managerUid', 'createdAt']) &&
+        d.name is string && d.name.size() >= 1 && d.name.size() <= 100 &&
+        d.nameBn is string && d.nameBn.size() >= 1 && d.nameBn.size() <= 100 &&
+        isOptString(d, 'managerUid', 128) &&
+        d.createdAt is timestamp;
+    }
+
+    function isValidCompanySettings(d) {
+      return d.keys().hasAll([
+        'companyName', 'workStartTime', 'workEndTime', 'lateGraceMinutes',
+        'halfDayHours', 'weeklyOffDays', 'timezone', 'updatedAt'
+      ]) &&
+        d.keys().hasOnly([
+          'companyName', 'workStartTime', 'workEndTime', 'lateGraceMinutes',
+          'halfDayHours', 'weeklyOffDays', 'timezone', 'requireLocationNote',
+          'emailNotificationsEnabled', 'updatedAt'
+        ]) &&
+        d.companyName is string && d.companyName.size() >= 1 && d.companyName.size() <= 120 &&
+        d.workStartTime is string && d.workStartTime.size() <= 10 &&
+        d.workEndTime is string && d.workEndTime.size() <= 10 &&
+        d.lateGraceMinutes is number && d.lateGraceMinutes >= 0 && d.lateGraceMinutes <= 240 &&
+        d.halfDayHours is number && d.halfDayHours >= 1 && d.halfDayHours <= 12 &&
+        d.weeklyOffDays is list && d.weeklyOffDays.size() <= 7 &&
+        d.timezone is string && d.timezone.size() <= 40 &&
+        isOptBool(d, 'requireLocationNote') &&
+        isOptBool(d, 'emailNotificationsEnabled') &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidHoliday(d) {
+      return d.keys().hasAll(['title', 'date', 'type', 'createdBy', 'createdAt']) &&
+        d.keys().hasOnly(['title', 'date', 'type', 'createdBy', 'createdAt']) &&
+        d.title is string && d.title.size() >= 1 && d.title.size() <= 120 &&
+        d.date is string && d.date.size() <= 12 &&
+        d.type in ['public', 'company'] &&
+        d.createdBy is string && d.createdBy.size() <= 128 &&
+        d.createdAt is timestamp;
+    }
+
+    function isValidTodo(d) {
+      return d.keys().hasAll(['userId', 'title', 'priority', 'recurrence', 'checklist', 'isCompleted', 'createdAt', 'updatedAt']) &&
+        d.keys().hasOnly([
+          'userId', 'title', 'notes', 'priority', 'dueDate', 'reminderAt',
+          'recurrence', 'checklist', 'isCompleted', 'createdAt', 'updatedAt'
+        ]) &&
+        d.userId is string && d.userId.size() <= 128 &&
+        d.title is string && d.title.size() >= 1 && d.title.size() <= 200 &&
+        isOptString(d, 'notes', 2000) &&
+        d.priority in ['low', 'medium', 'high'] &&
+        isOptString(d, 'dueDate', 20) &&
+        isOptString(d, 'reminderAt', 30) &&
+        d.recurrence in ['none', 'daily', 'weekly', 'monthly'] &&
+        d.checklist is list && d.checklist.size() <= 30 &&
+        d.isCompleted is bool &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidTask(d) {
+      return d.keys().hasAll(['title', 'status', 'priority', 'assigneeIds', 'createdBy', 'createdAt', 'updatedAt']) &&
+        d.keys().hasOnly([
+          'title', 'description', 'status', 'priority', 'deadline',
+          'departmentId', 'assigneeIds', 'links', 'attachments',
+          'createdBy', 'completedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        d.title is string && d.title.size() >= 1 && d.title.size() <= 200 &&
+        isOptString(d, 'description', 4000) &&
+        d.status in ['todo', 'in_progress', 'review', 'done'] &&
+        d.priority in ['low', 'medium', 'high', 'urgent'] &&
+        isOptString(d, 'deadline', 20) &&
+        isOptString(d, 'departmentId', 128) &&
+        isStrList(d.assigneeIds, 25) &&
+        (!('links' in d) || isStrList(d.links, 15)) &&
+        (!('attachments' in d) || (d.attachments is list && d.attachments.size() <= 15)) &&
+        d.createdBy is string && d.createdBy.size() <= 128 &&
+        isOptString(d, 'completedAt', 40) &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidComment(d) {
+      return d.keys().hasAll(['body', 'authorUid', 'authorName', 'mentions', 'createdAt']) &&
+        d.keys().hasOnly(['body', 'authorUid', 'authorName', 'mentions', 'createdAt']) &&
+        d.body is string && d.body.size() >= 1 && d.body.size() <= 2000 &&
+        d.authorUid is string && d.authorUid.size() <= 128 &&
+        d.authorName is string && d.authorName.size() <= 120 &&
+        isStrList(d.mentions, 20) &&
+        d.createdAt is timestamp;
+    }
+
+    function isValidActivity(d) {
+      return d.keys().hasAll(['action', 'details', 'actorUid', 'actorName', 'createdAt']) &&
+        d.keys().hasOnly(['action', 'details', 'actorUid', 'actorName', 'createdAt']) &&
+        d.action is string && d.action.size() <= 80 &&
+        d.details is string && d.details.size() <= 500 &&
+        d.actorUid is string && d.actorUid.size() <= 128 &&
+        d.actorName is string && d.actorName.size() <= 120 &&
+        d.createdAt is timestamp;
+    }
+
+    function isValidContentItem(d) {
+      return d.keys().hasAll(['title', 'platform', 'publishDate', 'status', 'createdBy', 'createdAt', 'updatedAt']) &&
+        d.keys().hasOnly([
+          'title', 'caption', 'platform', 'mediaUrl', 'publishDate', 'publishTime',
+          'status', 'assigneeId', 'assigneeName', 'departmentId',
+          'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        d.title is string && d.title.size() >= 1 && d.title.size() <= 200 &&
+        isOptString(d, 'caption', 3000) &&
+        d.platform in ['facebook', 'instagram', 'youtube', 'tiktok', 'website'] &&
+        isOptString(d, 'mediaUrl', 600) &&
+        d.publishDate is string && d.publishDate.size() <= 12 &&
+        isOptString(d, 'publishTime', 10) &&
+        d.status in ['idea', 'draft', 'review', 'approved', 'published'] &&
+        isOptString(d, 'assigneeId', 128) &&
+        isOptString(d, 'assigneeName', 120) &&
+        isOptString(d, 'departmentId', 128) &&
+        d.createdBy is string && d.createdBy.size() <= 128 &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidAttendance(d) {
+      return d.keys().hasAll(['userId', 'userName', 'workDate', 'status', 'workMinutes', 'createdAt', 'updatedAt']) &&
+        d.keys().hasOnly([
+          'userId', 'userName', 'departmentId', 'workDate', 'checkInAt', 'checkOutAt',
+          'checkInLocation', 'checkOutLocation', 'status', 'workMinutes', 'note',
+          'createdAt', 'updatedAt'
+        ]) &&
+        d.userId is string && d.userId.size() <= 128 &&
+        d.userName is string && d.userName.size() <= 120 &&
+        isOptString(d, 'departmentId', 128) &&
+        d.workDate is string && d.workDate.size() <= 12 &&
+        isOptString(d, 'checkInAt', 40) &&
+        isOptString(d, 'checkOutAt', 40) &&
+        isOptString(d, 'checkInLocation', 200) &&
+        isOptString(d, 'checkOutLocation', 200) &&
+        d.status in ['present', 'late', 'half_day', 'absent', 'leave', 'holiday'] &&
+        d.workMinutes is number && d.workMinutes >= 0 && d.workMinutes <= 1440 &&
+        isOptString(d, 'note', 500) &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidLeave(d) {
+      return d.keys().hasAll(['userId', 'userName', 'leaveType', 'startDate', 'endDate', 'totalDays', 'reason', 'status', 'createdAt']) &&
+        d.keys().hasOnly([
+          'userId', 'userName', 'departmentId', 'leaveType', 'startDate', 'endDate',
+          'totalDays', 'reason', 'status', 'reviewedBy', 'reviewedByName', 'reviewNote',
+          'createdAt', 'reviewedAt'
+        ]) &&
+        d.userId is string && d.userId.size() <= 128 &&
+        d.userName is string && d.userName.size() <= 120 &&
+        isOptString(d, 'departmentId', 128) &&
+        d.leaveType in ['casual', 'sick', 'annual', 'unpaid'] &&
+        d.startDate is string && d.startDate.size() <= 12 &&
+        d.endDate is string && d.endDate.size() <= 12 &&
+        d.totalDays is number && d.totalDays >= 0.5 && d.totalDays <= 180 &&
+        d.reason is string && d.reason.size() >= 1 && d.reason.size() <= 1000 &&
+        d.status in ['pending', 'approved', 'rejected'] &&
+        isOptString(d, 'reviewedBy', 128) &&
+        isOptString(d, 'reviewedByName', 120) &&
+        isOptString(d, 'reviewNote', 500) &&
+        d.createdAt is timestamp &&
+        isOptString(d, 'reviewedAt', 40);
+    }
+
+    function isValidSharedFolder(d) {
+      return d.keys().hasAll(['name', 'createdBy', 'createdAt']) &&
+        d.keys().hasOnly(['name', 'createdBy', 'createdAt']) &&
+        d.name is string && d.name.size() >= 1 && d.name.size() <= 100 &&
+        d.createdBy is string && d.createdBy.size() <= 128 &&
+        d.createdAt is timestamp;
+    }
+
+    function isValidSharedItem(d) {
+      return d.keys().hasAll(['title', 'itemType', 'visibility', 'tags', 'allowedUserIds', 'createdBy', 'createdByName', 'createdAt', 'updatedAt']) &&
+        d.keys().hasOnly([
+          'folderId', 'title', 'itemType', 'urlOrContent', 'fileName', 'fileMime',
+          'fileSize', 'fileDataUrl', 'tags', 'visibility', 'departmentId',
+          'allowedUserIds', 'publicToken', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'
+        ]) &&
+        isOptString(d, 'folderId', 128) &&
+        d.title is string && d.title.size() >= 1 && d.title.size() <= 200 &&
+        d.itemType in ['link', 'note', 'file'] &&
+        isOptString(d, 'urlOrContent', 5000) &&
+        isOptString(d, 'fileName', 200) &&
+        isOptString(d, 'fileMime', 120) &&
+        isOptNumber(d, 'fileSize', 0, 500000) &&
+        isOptString(d, 'fileDataUrl', 350000) &&
+        isStrList(d.tags, 10) &&
+        d.visibility in ['all', 'department', 'users'] &&
+        isOptString(d, 'departmentId', 128) &&
+        isStrList(d.allowedUserIds, 30) &&
+        isOptString(d, 'publicToken', 128) &&
+        d.createdBy is string && d.createdBy.size() <= 128 &&
+        d.createdByName is string && d.createdByName.size() <= 120 &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidPublicShare(d) {
+      return d.keys().hasAll(['companyId', 'itemId', 'title', 'itemType', 'isActive', 'createdBy', 'createdAt']) &&
+        d.keys().hasOnly([
+          'companyId', 'itemId', 'title', 'itemType', 'urlOrContent', 'fileName', 'fileMime',
+          'fileDataUrl', 'passwordHash', 'salt', 'expiresAt', 'isActive', 'createdBy', 'createdAt'
+        ]) &&
+        d.companyId is string && d.companyId.size() <= 128 &&
+        d.itemId is string && d.itemId.size() <= 128 &&
+        d.title is string && d.title.size() >= 1 && d.title.size() <= 200 &&
+        d.itemType in ['link', 'note', 'file'] &&
+        isOptString(d, 'urlOrContent', 5000) &&
+        isOptString(d, 'fileName', 200) &&
+        isOptString(d, 'fileMime', 120) &&
+        isOptString(d, 'fileDataUrl', 350000) &&
+        isOptString(d, 'passwordHash', 128) &&
+        isOptString(d, 'salt', 64) &&
+        isOptString(d, 'expiresAt', 40) &&
+        d.isActive is bool &&
+        d.createdBy is string && d.createdBy.size() <= 128 &&
+        d.createdAt is timestamp;
+    }
+
+    function isValidNotice(d) {
+      return d.keys().hasAll(['title', 'body', 'isPinned', 'createdBy', 'createdByName', 'createdAt']) &&
+        d.keys().hasOnly(['title', 'body', 'isPinned', 'targetDepartmentId', 'createdBy', 'createdByName', 'createdAt']) &&
+        d.title is string && d.title.size() >= 1 && d.title.size() <= 200 &&
+        d.body is string && d.body.size() >= 1 && d.body.size() <= 4000 &&
+        d.isPinned is bool &&
+        isOptString(d, 'targetDepartmentId', 128) &&
+        d.createdBy is string && d.createdBy.size() <= 128 &&
+        d.createdByName is string && d.createdByName.size() <= 120 &&
+        d.createdAt is timestamp;
+    }
+
+    function isValidNotification(d) {
+      return d.keys().hasAll(['userId', 'type', 'title', 'message', 'isRead', 'emailQueued', 'createdAt']) &&
+        d.keys().hasOnly(['userId', 'type', 'title', 'message', 'linkView', 'isRead', 'emailQueued', 'createdAt']) &&
+        d.userId is string && d.userId.size() <= 128 &&
+        d.type in ['task', 'mention', 'leave', 'content', 'notice', 'attendance'] &&
+        d.title is string && d.title.size() >= 1 && d.title.size() <= 200 &&
+        d.message is string && d.message.size() >= 1 && d.message.size() <= 600 &&
+        isOptString(d, 'linkView', 60) &&
+        d.isRead is bool &&
+        d.emailQueued is bool &&
+        d.createdAt is timestamp;
+    }
+
+    // Public slug lookup for company login URLs (?company=slug)
+    match /companySlugs/{slug} {
+      allow get: if isValidId(slug);
+      allow list: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isValidId(slug) && isSignedIn() && isValidCompanySlug(incoming()) &&
+        incoming().ownerUid == request.auth.uid && incoming().createdAt == request.time;
+      allow update: if isValidId(slug) && isSignedIn() && isValidCompanySlug(incoming()) &&
+        existing().ownerUid == request.auth.uid && incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(slug) && isSignedIn() && existing().ownerUid == request.auth.uid;
+    }
+
+    // Global KajGhor main logo (platform owner only)
+    match /appBranding/{docId} {
+      allow get: if docId == 'main';
+      allow list: if false;
+      allow create: if docId == 'main' && isPlatformOwner() && isValidAppBranding(incoming()) &&
+        incoming().ownerUid == request.auth.uid && incoming().updatedAt == request.time;
+      allow update: if docId == 'main' && isPlatformOwner() && isValidAppBranding(incoming()) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // Per-user company membership index
+    match /userCompanies/{uid}/memberships/{companyId} {
+      allow get: if isValidId(uid) && isValidId(companyId) && isOwnerUid(uid);
+      allow list: if isValidId(uid) && isOwnerUid(uid);
+      allow create: if isValidId(uid) && isValidId(companyId) && isSignedIn() && isValidMembership(incoming()) &&
+        incoming().companyId == companyId &&
+        incoming().joinedAt == request.time && (
+          (isOwnerUid(uid) && isCompanyOwner(companyId) && incoming().role == 'admin') ||
+          (isOwnerUid(uid) && incoming().role == 'employee') ||
+          isCompanyAdmin(companyId)
+        );
+      allow update: if isValidId(uid) && isValidId(companyId) && isSignedIn() && isValidMembership(incoming()) &&
+        incoming().companyId == existing().companyId &&
+        incoming().joinedAt == existing().joinedAt && (
+          isCompanyAdmin(companyId) ||
+          (isOwnerUid(uid) && incoming().diff(existing()).affectedKeys().hasOnly(['companyName', 'industry', 'designation']))
+        );
+      allow delete: if isValidId(uid) && isValidId(companyId) && (isOwnerUid(uid) || isCompanyAdmin(companyId));
+    }
+
+    // External public share links
+    match /publicShares/{token} {
+      allow get: if isValidId(token);
+      allow list: if isSignedIn() && resource.data.createdBy == request.auth.uid;
+      allow create: if isValidId(token) && isSignedIn() && isValidPublicShare(incoming()) &&
+        isCompanyMember(incoming().companyId) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(token) && isSignedIn() && isValidPublicShare(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        (existing().createdBy == request.auth.uid || isCompanyAdmin(existing().companyId));
+      allow delete: if isValidId(token) && isSignedIn() &&
+        (existing().createdBy == request.auth.uid || isCompanyAdmin(existing().companyId));
+    }
+
+    // Multi-tenant company root and strictly isolated subcollections
+    match /companies/{companyId} {
+      allow get: if isValidId(companyId) && (isCompanyMember(companyId) || isCompanyOwner(companyId));
+      allow list: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isValidId(companyId) && isSignedIn() && isValidCompany(incoming()) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(companyId) && isCompanyAdmin(companyId) && isValidCompany(incoming()) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidId(companyId) && isCompanyOwner(companyId);
+
+      // Members (PII restricted)
+      match /members/{uid} {
+        allow get: if isValidId(companyId) && isValidId(uid) && (
+          isOwnerUid(uid) ||
+          isCompanyAdmin(companyId) ||
+          (isCompanyManager(companyId) && resource.data.departmentId == myDepartmentId(companyId))
+        );
+        allow list: if isValidId(companyId) && (
+          isCompanyAdmin(companyId) ||
+          (isCompanyManager(companyId) && resource.data.departmentId == myDepartmentId(companyId))
+        );
+        allow create: if isValidId(companyId) && isValidId(uid) && isSignedIn() && isValidMemberProfile(incoming()) &&
+          incoming().uid == uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time && (
+            (isOwnerUid(uid) && isCompanyOwner(companyId) && incoming().role == 'admin') ||
+            (isOwnerUid(uid) && incoming().role == 'employee') ||
+            isCompanyAdmin(companyId)
+          );
+        allow update: if isValidId(companyId) && isValidId(uid) && isSignedIn() && isValidMemberProfile(incoming()) &&
+          incoming().uid == existing().uid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time && (
+            isCompanyAdmin(companyId) ||
+            (isOwnerUid(uid) && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'phone', 'avatarUrl', 'preferredLang', 'preferredTheme', 'updatedAt']))
+          );
+        allow delete: if isValidId(companyId) && isValidId(uid) && isCompanyAdmin(companyId);
+      }
+
+      // Directory (non-PII company roster)
+      match /directory/{memberId} {
+        allow get: if isValidId(companyId) && isValidId(memberId) && isCompanyMember(companyId);
+        allow list: if isValidId(companyId) && isCompanyMember(companyId);
+        allow create: if isValidId(companyId) && isValidId(memberId) && isSignedIn() && isValidDirectoryMember(incoming()) &&
+          incoming().updatedAt == request.time && (
+            isCompanyAdmin(companyId) ||
+            (memberId == request.auth.uid && incoming().uid == request.auth.uid &&
+              (isCompanyOwner(companyId) || incoming().role == 'employee'))
+          );
+        allow update: if isValidId(companyId) && isValidId(memberId) && isSignedIn() && isValidDirectoryMember(incoming()) &&
+          incoming().updatedAt == request.time && (
+            isCompanyAdmin(companyId) ||
+            (memberId == request.auth.uid && incoming().uid == existing().uid &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'avatarUrl', 'updatedAt']))
+          );
+        allow delete: if isValidId(companyId) && isValidId(memberId) && isCompanyAdmin(companyId);
+      }
+
+      // Invites
+      match /invites/{emailKey} {
+        allow get: if isValidId(companyId) && isValidId(emailKey) && isSignedIn() &&
+          (isCompanyAdmin(companyId) || resource == null || resource.data.email == request.auth.token.email);
+        allow list: if isValidId(companyId) && isCompanyAdmin(companyId);
+        allow create: if isValidId(companyId) && isValidId(emailKey) && isCompanyAdmin(companyId) && isValidInvite(incoming()) &&
+          incoming().createdBy == request.auth.uid && incoming().createdAt == request.time;
+        allow update: if isValidId(companyId) && isValidId(emailKey) && isCompanyAdmin(companyId) && isValidInvite(incoming()) &&
+          incoming().createdAt == existing().createdAt;
+        allow delete: if isValidId(companyId) && isValidId(emailKey) && isCompanyAdmin(companyId);
+      }
+
+      // Departments
+      match /departments/{deptId} {
+        allow get: if isValidId(companyId) && isValidId(deptId) && isCompanyMember(companyId);
+        allow list: if isValidId(companyId) && isCompanyMember(companyId);
+        allow create: if isValidId(companyId) && isValidId(deptId) && isCompanyAdmin(companyId) && isValidDepartment(incoming()) &&
+          incoming().createdAt == request.time;
+        allow update: if isValidId(companyId) && isValidId(deptId) && isCompanyAdmin(companyId) && isValidDepartment(incoming()) &&
+          incoming().createdAt == existing().createdAt;
+        allow delete: if isValidId(companyId) && isValidId(deptId) && isCompanyAdmin(companyId);
+      }
+
+      // Settings
+      match /settings/{settingId} {
+        allow get: if isValidId(companyId) && isValidId(settingId) && isCompanyMember(companyId);
+        allow list: if isValidId(companyId) && isCompanyMember(companyId);
+        allow create, update: if isValidId(companyId) && isValidId(settingId) && isCompanyAdmin(companyId) && isValidCompanySettings(incoming()) &&
+          incoming().updatedAt == request.time;
+        allow delete: if false;
+      }
+
+      // Holidays
+      match /holidays/{holidayId} {
+        allow get: if isValidId(companyId) && isValidId(holidayId) && isCompanyMember(companyId);
+        allow list: if isValidId(companyId) && isCompanyMember(companyId);
+        allow create: if isValidId(companyId) && isValidId(holidayId) && isCompanyAdmin(companyId) && isValidHoliday(incoming()) &&
+          incoming().createdBy == request.auth.uid && incoming().createdAt == request.time;
+        allow update: if isValidId(companyId) && isValidId(holidayId) && isCompanyAdmin(companyId) && isValidHoliday(incoming()) &&
+          incoming().createdAt == existing().createdAt;
+        allow delete: if isValidId(companyId) && isValidId(holidayId) && isCompanyAdmin(companyId);
+      }
+
+      // Personal To-Dos
+      match /todos/{todoId} {
+        allow get: if isValidId(companyId) && isValidId(todoId) && isCompanyMember(companyId) && resource.data.userId == request.auth.uid;
+        allow list: if isValidId(companyId) && isCompanyMember(companyId) && resource.data.userId == request.auth.uid;
+        allow create: if isValidId(companyId) && isValidId(todoId) && isCompanyMember(companyId) && isValidTodo(incoming()) &&
+          incoming().userId == request.auth.uid && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if isValidId(companyId) && isValidId(todoId) && isCompanyMember(companyId) && isValidTodo(incoming()) &&
+          existing().userId == request.auth.uid && incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
+        allow delete: if isValidId(companyId) && isValidId(todoId) && isCompanyMember(companyId) && existing().userId == request.auth.uid;
+      }
+
+      // Tasks
+      match /tasks/{taskId} {
+        allow get: if isValidId(companyId) && isValidId(taskId) && isCompanyMember(companyId) && (
+          isCompanyManagerOrAdmin(companyId) ||
+          resource.data.createdBy == request.auth.uid ||
+          request.auth.uid in resource.data.assigneeIds
+        );
+        allow list: if isValidId(companyId) && isCompanyMember(companyId) && (
+          isCompanyManagerOrAdmin(companyId) ||
+          resource.data.createdBy == request.auth.uid ||
+          request.auth.uid in resource.data.assigneeIds
+        );
+        allow create: if isValidId(companyId) && isValidId(taskId) && isCompanyMember(companyId) && isValidTask(incoming()) &&
+          incoming().createdBy == request.auth.uid && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if isValidId(companyId) && isValidId(taskId) && isCompanyMember(companyId) && isValidTask(incoming()) &&
+          incoming().createdBy == existing().createdBy && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time && (
+            isCompanyManagerOrAdmin(companyId) ||
+            existing().createdBy == request.auth.uid ||
+            (request.auth.uid in existing().assigneeIds && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'completedAt', 'updatedAt']))
+          );
+        allow delete: if isValidId(companyId) && isValidId(taskId) && isCompanyMember(companyId) &&
+          (isCompanyAdmin(companyId) || existing().createdBy == request.auth.uid);
+
+        match /comments/{commentId} {
+          allow get: if isValidId(companyId) && isValidId(taskId) && isValidId(commentId) && isCompanyMember(companyId) &&
+            exists(/databases/$(database)/documents/companies/$(companyId)/tasks/$(taskId));
+          allow list: if isValidId(companyId) && isValidId(taskId) && isCompanyMember(companyId) &&
+            exists(/databases/$(database)/documents/companies/$(companyId)/tasks/$(taskId));
+          allow create: if isValidId(companyId) && isValidId(taskId) && isValidId(commentId) && isCompanyMember(companyId) &&
+            exists(/databases/$(database)/documents/companies/$(companyId)/tasks/$(taskId)) &&
+            isValidComment(incoming()) && incoming().authorUid == request.auth.uid && incoming().createdAt == request.time;
+          allow delete: if isValidId(companyId) && isValidId(taskId) && isValidId(commentId) && isCompanyMember(companyId) &&
+            (isCompanyAdmin(companyId) || existing().authorUid == request.auth.uid);
+          allow update: if false;
+        }
+
+        match /activities/{activityId} {
+          allow get: if isValidId(companyId) && isValidId(taskId) && isValidId(activityId) && isCompanyMember(companyId) &&
+            exists(/databases/$(database)/documents/companies/$(companyId)/tasks/$(taskId));
+          allow list: if isValidId(companyId) && isValidId(taskId) && isCompanyMember(companyId) &&
+            exists(/databases/$(database)/documents/companies/$(companyId)/tasks/$(taskId));
+          allow create: if isValidId(companyId) && isValidId(taskId) && isValidId(activityId) && isCompanyMember(companyId) &&
+            exists(/databases/$(database)/documents/companies/$(companyId)/tasks/$(taskId)) &&
+            isValidActivity(incoming()) && incoming().actorUid == request.auth.uid && incoming().createdAt == request.time;
+          allow update, delete: if false;
+        }
+      }
+
+      // Content Calendar
+      match /contentItems/{itemId} {
+        allow get: if isValidId(companyId) && isValidId(itemId) && isCompanyMember(companyId) && (
+          isCompanyManagerOrAdmin(companyId) || resource.data.assigneeId == request.auth.uid || resource.data.createdBy == request.auth.uid
+        );
+        allow list: if isValidId(companyId) && isCompanyMember(companyId) && (
+          isCompanyManagerOrAdmin(companyId) || resource.data.assigneeId == request.auth.uid || resource.data.createdBy == request.auth.uid
+        );
+        allow create: if isValidId(companyId) && isValidId(itemId) && isCompanyMember(companyId) && isValidContentItem(incoming()) &&
+          incoming().createdBy == request.auth.uid && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if isValidId(companyId) && isValidId(itemId) && isCompanyMember(companyId) && isValidContentItem(incoming()) &&
+          incoming().createdBy == existing().createdBy && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time && (
+            isCompanyManagerOrAdmin(companyId) || existing().createdBy == request.auth.uid || existing().assigneeId == request.auth.uid
+          );
+        allow delete: if isValidId(companyId) && isValidId(itemId) && isCompanyMember(companyId) &&
+          (isCompanyManagerOrAdmin(companyId) || existing().createdBy == request.auth.uid);
+      }
+
+      // Attendance
+      match /attendance/{recordId} {
+        allow get: if isValidId(companyId) && isValidId(recordId) && isCompanyMember(companyId) && (
+          isCompanyManagerOrAdmin(companyId) || resource.data.userId == request.auth.uid
+        );
+        allow list: if isValidId(companyId) && isCompanyMember(companyId) && (
+          isCompanyManagerOrAdmin(companyId) || resource.data.userId == request.auth.uid
+        );
+        allow create: if isValidId(companyId) && isValidId(recordId) && isCompanyMember(companyId) && isValidAttendance(incoming()) &&
+          incoming().createdAt == request.time && incoming().updatedAt == request.time &&
+          (isCompanyAdmin(companyId) || incoming().userId == request.auth.uid);
+        allow update: if isValidId(companyId) && isValidId(recordId) && isCompanyMember(companyId) && isValidAttendance(incoming()) &&
+          incoming().userId == existing().userId && incoming().workDate == existing().workDate &&
+          incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time && (
+            isCompanyAdmin(companyId) ||
+            (existing().userId == request.auth.uid &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['checkOutAt', 'checkOutLocation', 'workMinutes', 'status', 'note', 'updatedAt']))
+          );
+        allow delete: if isValidId(companyId) && isValidId(recordId) && isCompanyAdmin(companyId);
+      }
+
+      // Leave requests
+      match /leaveRequests/{leaveId} {
+        allow get: if isValidId(companyId) && isValidId(leaveId) && isCompanyMember(companyId) && (
+          isCompanyManagerOrAdmin(companyId) || resource.data.userId == request.auth.uid
+        );
+        allow list: if isValidId(companyId) && isCompanyMember(companyId) && (
+          isCompanyManagerOrAdmin(companyId) || resource.data.userId == request.auth.uid
+        );
+        allow create: if isValidId(companyId) && isValidId(leaveId) && isCompanyMember(companyId) && isValidLeave(incoming()) &&
+          incoming().userId == request.auth.uid && incoming().status == 'pending' && incoming().createdAt == request.time;
+        allow update: if isValidId(companyId) && isValidId(leaveId) && isCompanyMember(companyId) && isValidLeave(incoming()) &&
+          incoming().userId == existing().userId && incoming().createdAt == existing().createdAt && (
+            isCompanyAdmin(companyId) ||
+            (isCompanyManager(companyId) && existing().status == 'pending' &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedBy', 'reviewedByName', 'reviewNote', 'reviewedAt']))
+          );
+        allow delete: if isValidId(companyId) && isValidId(leaveId) && isCompanyMember(companyId) &&
+          (isCompanyAdmin(companyId) || (existing().userId == request.auth.uid && existing().status == 'pending'));
+      }
+
+      // Shared Folders
+      match /sharedFolders/{folderId} {
+        allow get: if isValidId(companyId) && isValidId(folderId) && isCompanyMember(companyId);
+        allow list: if isValidId(companyId) && isCompanyMember(companyId);
+        allow create: if isValidId(companyId) && isValidId(folderId) && isCompanyMember(companyId) && isValidSharedFolder(incoming()) &&
+          incoming().createdBy == request.auth.uid && incoming().createdAt == request.time;
+        allow update: if isValidId(companyId) && isValidId(folderId) && isCompanyMember(companyId) && isValidSharedFolder(incoming()) &&
+          (isCompanyAdmin(companyId) || existing().createdBy == request.auth.uid);
+        allow delete: if isValidId(companyId) && isValidId(folderId) && isCompanyMember(companyId) &&
+          (isCompanyAdmin(companyId) || existing().createdBy == request.auth.uid);
+      }
+
+      // Shared Items
+      match /sharedItems/{itemId} {
+        allow get: if isValidId(companyId) && isValidId(itemId) && isCompanyMember(companyId) && (
+          isCompanyAdmin(companyId) ||
+          resource.data.createdBy == request.auth.uid ||
+          resource.data.visibility == 'all' ||
+          (resource.data.visibility == 'department' && resource.data.departmentId == myDepartmentId(companyId)) ||
+          (resource.data.visibility == 'users' && request.auth.uid in resource.data.allowedUserIds)
+        );
+        allow list: if isValidId(companyId) && isCompanyMember(companyId) && (
+          isCompanyAdmin(companyId) ||
+          resource.data.createdBy == request.auth.uid ||
+          resource.data.visibility == 'all' ||
+          (resource.data.visibility == 'department' && resource.data.departmentId == myDepartmentId(companyId)) ||
+          (resource.data.visibility == 'users' && request.auth.uid in resource.data.allowedUserIds)
+        );
+        allow create: if isValidId(companyId) && isValidId(itemId) && isCompanyMember(companyId) && isValidSharedItem(incoming()) &&
+          incoming().createdBy == request.auth.uid && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if isValidId(companyId) && isValidId(itemId) && isCompanyMember(companyId) && isValidSharedItem(incoming()) &&
+          incoming().createdBy == existing().createdBy && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time &&
+          (isCompanyAdmin(companyId) || existing().createdBy == request.auth.uid);
+        allow delete: if isValidId(companyId) && isValidId(itemId) && isCompanyMember(companyId) &&
+          (isCompanyAdmin(companyId) || existing().createdBy == request.auth.uid);
+      }
+
+      // Notices
+      match /notices/{noticeId} {
+        allow get: if isValidId(companyId) && isValidId(noticeId) && isCompanyMember(companyId);
+        allow list: if isValidId(companyId) && isCompanyMember(companyId);
+        allow create: if isValidId(companyId) && isValidId(noticeId) && isCompanyManagerOrAdmin(companyId) && isValidNotice(incoming()) &&
+          incoming().createdBy == request.auth.uid && incoming().createdAt == request.time;
+        allow update: if isValidId(companyId) && isValidId(noticeId) && isCompanyManagerOrAdmin(companyId) && isValidNotice(incoming()) &&
+          incoming().createdAt == existing().createdAt;
+        allow delete: if isValidId(companyId) && isValidId(noticeId) &&
+          (isCompanyAdmin(companyId) || (isCompanyManager(companyId) && existing().createdBy == request.auth.uid));
+      }
+
+      // Notifications
+      match /notifications/{notifId} {
+        allow get: if isValidId(companyId) && isValidId(notifId) && isCompanyMember(companyId) && resource.data.userId == request.auth.uid;
+        allow list: if isValidId(companyId) && isCompanyMember(companyId) && resource.data.userId == request.auth.uid;
+        allow create: if isValidId(companyId) && isValidId(notifId) && isCompanyMember(companyId) && isValidNotification(incoming()) &&
+          incoming().createdAt == request.time;
+        allow update: if isValidId(companyId) && isValidId(notifId) && isCompanyMember(companyId) && isValidNotification(incoming()) &&
+          existing().userId == request.auth.uid && incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['isRead']);
+        allow delete: if isValidId(companyId) && isValidId(notifId) && isCompanyMember(companyId) &&
+          (existing().userId == request.auth.uid || isCompanyAdmin(companyId));
+      }
+    }
+  }
+}

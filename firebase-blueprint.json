@@ -1,0 +1,410 @@
+{
+  "entities": {
+    "Company": {
+      "title": "Company",
+      "description": "Isolated tenant company workspace.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 120 },
+        "slug": { "type": "string", "maxLength": 64 },
+        "industry": { "type": "string", "maxLength": 80 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "accentColor": { "type": "string", "maxLength": 20 },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "slug", "ownerUid", "isActive", "createdAt", "updatedAt"]
+    },
+    "AppBranding": {
+      "title": "Application Branding",
+      "description": "Global platform logo and display name managed by the software owner.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "brandNameBn": { "type": "string", "maxLength": 80 },
+        "brandNameEn": { "type": "string", "maxLength": 80 },
+        "logoDataUrl": { "type": "string", "maxLength": 250000 },
+        "logoUrl": { "type": "string", "maxLength": 500 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "updatedAt"]
+    },
+    "CompanySlug": {
+      "title": "Company Slug Mapping",
+      "description": "Public slug lookup resolving a company code to its company ID.",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 120 },
+        "industry": { "type": "string", "maxLength": 80 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["companyId", "name", "ownerUid", "isActive", "createdAt"]
+    },
+    "UserCompanyMembership": {
+      "title": "User Company Membership",
+      "description": "Index document linking a user account to each company panel they belong to.",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string", "maxLength": 128 },
+        "companyName": { "type": "string", "maxLength": 120 },
+        "slug": { "type": "string", "maxLength": 64 },
+        "industry": { "type": "string", "maxLength": 80 },
+        "role": { "type": "string", "enum": ["admin", "manager", "employee"] },
+        "designation": { "type": "string", "maxLength": 120 },
+        "isActive": { "type": "boolean" },
+        "joinedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["companyId", "companyName", "slug", "role", "isActive", "joinedAt"]
+    },
+    "MemberProfile": {
+      "title": "Company Member Profile",
+      "description": "Private employee profile scoped to a single company including PII, role, and leave quotas.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 200 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "fullName": { "type": "string", "maxLength": 120 },
+        "avatarUrl": { "type": "string", "maxLength": 500 },
+        "designation": { "type": "string", "maxLength": 120 },
+        "departmentId": { "type": "string", "maxLength": 128 },
+        "role": { "type": "string", "enum": ["admin", "manager", "employee"] },
+        "joinDate": { "type": "string", "maxLength": 20 },
+        "isActive": { "type": "boolean" },
+        "annualLeaveQuota": { "type": "number" },
+        "sickLeaveQuota": { "type": "number" },
+        "casualLeaveQuota": { "type": "number" },
+        "preferredLang": { "type": "string", "enum": ["bn", "en"] },
+        "preferredTheme": { "type": "string", "enum": ["light", "dark"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "fullName", "role", "isActive", "createdAt", "updatedAt"]
+    },
+    "DirectoryMember": {
+      "title": "Directory Member",
+      "description": "Non-PII teammate roster scoped to a single company.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "fullName": { "type": "string", "maxLength": 120 },
+        "avatarUrl": { "type": "string", "maxLength": 500 },
+        "designation": { "type": "string", "maxLength": 120 },
+        "departmentId": { "type": "string", "maxLength": 128 },
+        "role": { "type": "string", "enum": ["admin", "manager", "employee"] },
+        "joinDate": { "type": "string", "maxLength": 20 },
+        "isActive": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "fullName", "role", "isActive", "updatedAt"]
+    },
+    "EmployeeInvite": {
+      "title": "Employee Invite",
+      "description": "Pre-registered employee invitation scoped to a single company.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "maxLength": 200 },
+        "fullName": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "designation": { "type": "string", "maxLength": 120 },
+        "departmentId": { "type": "string", "maxLength": 128 },
+        "role": { "type": "string", "enum": ["admin", "manager", "employee"] },
+        "joinDate": { "type": "string", "maxLength": 20 },
+        "isActive": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "fullName", "role", "isActive", "createdBy", "createdAt"]
+    },
+    "Department": {
+      "title": "Department",
+      "description": "Department or team within a company.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 100 },
+        "nameBn": { "type": "string", "maxLength": 100 },
+        "managerUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "nameBn", "createdAt"]
+    },
+    "CompanySettings": {
+      "title": "Company Settings",
+      "description": "Office hours, timezone, weekly off days, and notification rules per company.",
+      "type": "object",
+      "properties": {
+        "companyName": { "type": "string", "maxLength": 120 },
+        "workStartTime": { "type": "string", "maxLength": 10 },
+        "workEndTime": { "type": "string", "maxLength": 10 },
+        "lateGraceMinutes": { "type": "number" },
+        "halfDayHours": { "type": "number" },
+        "weeklyOffDays": { "type": "array" },
+        "timezone": { "type": "string", "maxLength": 40 },
+        "requireLocationNote": { "type": "boolean" },
+        "emailNotificationsEnabled": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["companyName", "workStartTime", "workEndTime", "lateGraceMinutes", "halfDayHours", "weeklyOffDays", "timezone", "updatedAt"]
+    },
+    "Holiday": {
+      "title": "Holiday",
+      "description": "Public or company holiday.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 120 },
+        "date": { "type": "string", "maxLength": 12 },
+        "type": { "type": "string", "enum": ["public", "company"] },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "date", "type", "createdBy", "createdAt"]
+    },
+    "TodoItem": {
+      "title": "Personal To-Do",
+      "description": "Private personal to-do item within a company panel.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 200 },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "priority": { "type": "string", "enum": ["low", "medium", "high"] },
+        "dueDate": { "type": "string", "maxLength": 20 },
+        "reminderAt": { "type": "string", "maxLength": 30 },
+        "recurrence": { "type": "string", "enum": ["none", "daily", "weekly", "monthly"] },
+        "checklist": { "type": "array" },
+        "isCompleted": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "priority", "recurrence", "checklist", "isCompleted", "createdAt", "updatedAt"]
+    },
+    "Task": {
+      "title": "Task",
+      "description": "Assigned team task scoped to a company.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 200 },
+        "description": { "type": "string", "maxLength": 4000 },
+        "status": { "type": "string", "enum": ["todo", "in_progress", "review", "done"] },
+        "priority": { "type": "string", "enum": ["low", "medium", "high", "urgent"] },
+        "deadline": { "type": "string", "maxLength": 20 },
+        "departmentId": { "type": "string", "maxLength": 128 },
+        "assigneeIds": { "type": "array" },
+        "links": { "type": "array" },
+        "attachments": { "type": "array" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "completedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "status", "priority", "assigneeIds", "createdBy", "createdAt", "updatedAt"]
+    },
+    "TaskComment": {
+      "title": "Task Comment",
+      "description": "Comment with mentions on a task.",
+      "type": "object",
+      "properties": {
+        "body": { "type": "string", "maxLength": 2000 },
+        "authorUid": { "type": "string", "maxLength": 128 },
+        "authorName": { "type": "string", "maxLength": 120 },
+        "mentions": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["body", "authorUid", "authorName", "mentions", "createdAt"]
+    },
+    "TaskActivity": {
+      "title": "Task Activity",
+      "description": "Audit log entry for task mutations.",
+      "type": "object",
+      "properties": {
+        "action": { "type": "string", "maxLength": 80 },
+        "details": { "type": "string", "maxLength": 500 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["action", "details", "actorUid", "actorName", "createdAt"]
+    },
+    "ContentItem": {
+      "title": "Content Item",
+      "description": "Scheduled social media or website content calendar entry.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 200 },
+        "caption": { "type": "string", "maxLength": 3000 },
+        "platform": { "type": "string", "enum": ["facebook", "instagram", "youtube", "tiktok", "website"] },
+        "mediaUrl": { "type": "string", "maxLength": 600 },
+        "publishDate": { "type": "string", "maxLength": 12 },
+        "publishTime": { "type": "string", "maxLength": 10 },
+        "status": { "type": "string", "enum": ["idea", "draft", "review", "approved", "published"] },
+        "assigneeId": { "type": "string", "maxLength": 128 },
+        "assigneeName": { "type": "string", "maxLength": 120 },
+        "departmentId": { "type": "string", "maxLength": 128 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "platform", "publishDate", "status", "createdBy", "createdAt", "updatedAt"]
+    },
+    "AttendanceRecord": {
+      "title": "Attendance Record",
+      "description": "Daily check-in/out log in Asia/Dhaka time.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "userName": { "type": "string", "maxLength": 120 },
+        "departmentId": { "type": "string", "maxLength": 128 },
+        "workDate": { "type": "string", "maxLength": 12 },
+        "checkInAt": { "type": "string", "maxLength": 40 },
+        "checkOutAt": { "type": "string", "maxLength": 40 },
+        "checkInLocation": { "type": "string", "maxLength": 200 },
+        "checkOutLocation": { "type": "string", "maxLength": 200 },
+        "status": { "type": "string", "enum": ["present", "late", "half_day", "absent", "leave", "holiday"] },
+        "workMinutes": { "type": "number" },
+        "note": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "userName", "workDate", "status", "workMinutes", "createdAt", "updatedAt"]
+    },
+    "LeaveRequest": {
+      "title": "Leave Request",
+      "description": "Leave application with approval state.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "userName": { "type": "string", "maxLength": 120 },
+        "departmentId": { "type": "string", "maxLength": 128 },
+        "leaveType": { "type": "string", "enum": ["casual", "sick", "annual", "unpaid"] },
+        "startDate": { "type": "string", "maxLength": 12 },
+        "endDate": { "type": "string", "maxLength": 12 },
+        "totalDays": { "type": "number" },
+        "reason": { "type": "string", "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "reviewedBy": { "type": "string", "maxLength": 128 },
+        "reviewedByName": { "type": "string", "maxLength": 120 },
+        "reviewNote": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "reviewedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["userId", "userName", "leaveType", "startDate", "endDate", "totalDays", "reason", "status", "createdAt"]
+    },
+    "SharedFolder": {
+      "title": "Shared Folder",
+      "description": "Folder organizing shared items within a company.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 100 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "createdBy", "createdAt"]
+    },
+    "SharedItem": {
+      "title": "Shared Item",
+      "description": "Shared link, note, or document scoped to a company.",
+      "type": "object",
+      "properties": {
+        "folderId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 200 },
+        "itemType": { "type": "string", "enum": ["link", "note", "file"] },
+        "urlOrContent": { "type": "string", "maxLength": 5000 },
+        "fileName": { "type": "string", "maxLength": 200 },
+        "fileMime": { "type": "string", "maxLength": 120 },
+        "fileSize": { "type": "number" },
+        "fileDataUrl": { "type": "string", "maxLength": 350000 },
+        "tags": { "type": "array" },
+        "visibility": { "type": "string", "enum": ["all", "department", "users"] },
+        "departmentId": { "type": "string", "maxLength": 128 },
+        "allowedUserIds": { "type": "array" },
+        "publicToken": { "type": "string", "maxLength": 128 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdByName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "itemType", "visibility", "tags", "allowedUserIds", "createdBy", "createdByName", "createdAt", "updatedAt"]
+    },
+    "PublicShare": {
+      "title": "Public Share Link",
+      "description": "External share snapshot guarded by secret token, optional password hash, and expiry.",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string", "maxLength": 128 },
+        "itemId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 200 },
+        "itemType": { "type": "string", "enum": ["link", "note", "file"] },
+        "urlOrContent": { "type": "string", "maxLength": 5000 },
+        "fileName": { "type": "string", "maxLength": 200 },
+        "fileMime": { "type": "string", "maxLength": 120 },
+        "fileDataUrl": { "type": "string", "maxLength": 350000 },
+        "passwordHash": { "type": "string", "maxLength": 128 },
+        "salt": { "type": "string", "maxLength": 64 },
+        "expiresAt": { "type": "string", "maxLength": 40 },
+        "isActive": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["companyId", "itemId", "title", "itemType", "isActive", "createdBy", "createdAt"]
+    },
+    "Notice": {
+      "title": "Notice",
+      "description": "Company announcement or pinned notice.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 200 },
+        "body": { "type": "string", "maxLength": 4000 },
+        "isPinned": { "type": "boolean" },
+        "targetDepartmentId": { "type": "string", "maxLength": 128 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdByName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "body", "isPinned", "createdBy", "createdByName", "createdAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "User-scoped in-app notification inside a company.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["task", "mention", "leave", "content", "notice", "attendance"] },
+        "title": { "type": "string", "maxLength": 200 },
+        "message": { "type": "string", "maxLength": 600 },
+        "linkView": { "type": "string", "maxLength": 60 },
+        "isRead": { "type": "boolean" },
+        "emailQueued": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "type", "title", "message", "isRead", "emailQueued", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/appBranding/{docId}": { "schema": { "$ref": "#/entities/AppBranding" }, "description": "Global software logo and branding configuration (doc id: main)." },
+    "/companies/{companyId}": { "schema": { "$ref": "#/entities/Company" }, "description": "Isolated tenant company records." },
+    "/companySlugs/{slug}": { "schema": { "$ref": "#/entities/CompanySlug" }, "description": "Unique slug-to-companyId lookup documents." },
+    "/userCompanies/{uid}/memberships/{companyId}": { "schema": { "$ref": "#/entities/UserCompanyMembership" }, "description": "List of companies a user belongs to." },
+    "/companies/{companyId}/members/{uid}": { "schema": { "$ref": "#/entities/MemberProfile" }, "description": "Private employee profiles scoped to a company." },
+    "/companies/{companyId}/directory/{memberId}": { "schema": { "$ref": "#/entities/DirectoryMember" }, "description": "Non-PII teammate roster scoped to a company." },
+    "/companies/{companyId}/invites/{emailKey}": { "schema": { "$ref": "#/entities/EmployeeInvite" }, "description": "Admin-managed employee invitations for a company." },
+    "/companies/{companyId}/departments/{deptId}": { "schema": { "$ref": "#/entities/Department" }, "description": "Departments inside a company." },
+    "/companies/{companyId}/settings/{settingId}": { "schema": { "$ref": "#/entities/CompanySettings" }, "description": "Office settings per company (doc id: main)." },
+    "/companies/{companyId}/holidays/{holidayId}": { "schema": { "$ref": "#/entities/Holiday" }, "description": "Holidays per company." },
+    "/companies/{companyId}/todos/{todoId}": { "schema": { "$ref": "#/entities/TodoItem" }, "description": "Private personal to-dos per company." },
+    "/companies/{companyId}/tasks/{taskId}": { "schema": { "$ref": "#/entities/Task" }, "description": "Tasks per company." },
+    "/companies/{companyId}/tasks/{taskId}/comments/{commentId}": { "schema": { "$ref": "#/entities/TaskComment" }, "description": "Task comments." },
+    "/companies/{companyId}/tasks/{taskId}/activities/{activityId}": { "schema": { "$ref": "#/entities/TaskActivity" }, "description": "Task activity history." },
+    "/companies/{companyId}/contentItems/{itemId}": { "schema": { "$ref": "#/entities/ContentItem" }, "description": "Content calendar entries per company." },
+    "/companies/{companyId}/attendance/{recordId}": { "schema": { "$ref": "#/entities/AttendanceRecord" }, "description": "Attendance logs per company." },
+    "/companies/{companyId}/leaveRequests/{leaveId}": { "schema": { "$ref": "#/entities/LeaveRequest" }, "description": "Leave requests per company." },
+    "/companies/{companyId}/sharedFolders/{folderId}": { "schema": { "$ref": "#/entities/SharedFolder" }, "description": "Shared folders per company." },
+    "/companies/{companyId}/sharedItems/{itemId}": { "schema": { "$ref": "#/entities/SharedItem" }, "description": "Shared items per company." },
+    "/companies/{companyId}/notices/{noticeId}": { "schema": { "$ref": "#/entities/Notice" }, "description": "Notices per company." },
+    "/companies/{companyId}/notifications/{notifId}": { "schema": { "$ref": "#/entities/Notification" }, "description": "Notifications per company." },
+    "/publicShares/{token}": { "schema": { "$ref": "#/entities/PublicShare" }, "description": "External public share snapshots." }
+  }
+}

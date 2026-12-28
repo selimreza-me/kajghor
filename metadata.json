@@ -1,0 +1,6 @@
+{
+  "name": "KajGhor — কাজঘর",
+  "description": "কাজঘর (KajGhor) — আধুনিক দ্বিভাষিক (বাংলা/English) টিম ম্যানেজমেন্ট সফটওয়্যার: টাস্ক, টু-ডু, কনটেন্ট ক্যালেন্ডার, উপস্থিতি ও ছুটি, ফাইল শেয়ারিং, নোটিশ ও পারফরম্যান্স রিপোর্ট।",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
