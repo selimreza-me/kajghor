@@ -33,6 +33,7 @@ export type NotificationType = 'task' | 'mention' | 'leave' | 'content' | 'notic
 
 export interface AppBranding {
   ownerUid: string;
+  siteTitle?: string;
   brandNameBn: string;
   brandNameEn: string;
   logoDataUrl?: string;
@@ -40,6 +41,36 @@ export interface AppBranding {
   faviconDataUrl?: string;
   faviconUrl?: string;
   updatedAt?: unknown;
+}
+
+export interface PlatformCompanySummary {
+  companyId: string;
+  name: string;
+  slug: string;
+  industry: string;
+  ownerUid: string;
+  ownerName: string;
+  ownerEmail: string;
+  ownerPhone: string;
+  isActive: boolean;
+  memberCount: number;
+  activeMemberCount: number;
+  taskCount: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface PlatformOwnerSummary {
+  ownerUid: string;
+  ownerName: string;
+  ownerEmail: string;
+  ownerPhone: string;
+  companyCount: number;
+  activeCompanyCount: number;
+  totalEmployees: number;
+  isActive: boolean;
+  lastSignInAt?: string | null;
+  createdAt?: string;
 }
 
 export interface Company {
@@ -311,6 +342,8 @@ export interface PublicShare {
   fileDataUrl?: string;
   passwordHash?: string;
   salt?: string;
+  requiresPassword?: boolean;
+  isExpired?: boolean;
   expiresAt?: string;
   isActive: boolean;
   createdBy: string;

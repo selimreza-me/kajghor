@@ -17,11 +17,13 @@ create table if not exists public.app_branding (
   updated_at timestamptz not null default now()
 );
 
--- Ensure favicon columns exist on older installations
+-- Ensure favicon and site_title columns exist on older installations
 alter table public.app_branding
   add column if not exists favicon_data_url text not null default '' check (char_length(favicon_data_url) <= 120000);
 alter table public.app_branding
   add column if not exists favicon_url text not null default '' check (char_length(favicon_url) <= 500);
+alter table public.app_branding
+  add column if not exists site_title text not null default '' check (char_length(site_title) <= 120);
 
 create table if not exists public.companies (
   id text primary key,
@@ -332,10 +334,15 @@ returns boolean
 language sql
 stable
 security definer
-set search_path = public
+set search_path = public, auth
 as $$
   select auth.uid() is not null
-    and lower(coalesce(auth.jwt() ->> 'email', '')) = 'selimreza.dev@gmail.com';
+    and exists (
+      select 1 from auth.users u
+      where u.id = auth.uid()
+        and lower(coalesce(u.email, '')) = 'selimreza.dev@gmail.com'
+        and u.email_confirmed_at is not null
+    );
 $$;
 
 create or replace function public.is_company_owner(cid text)
@@ -358,7 +365,7 @@ stable
 security definer
 set search_path = public
 as $$
-  select public.is_company_owner(cid) or exists (
+  select public.is_platform_owner() or public.is_company_owner(cid) or exists (
     select 1 from public.company_members
     where company_id = cid and uid = auth.uid() and role = 'admin' and is_active = true
   );
@@ -384,7 +391,7 @@ stable
 security definer
 set search_path = public
 as $$
-  select public.is_company_owner(cid) or exists (
+  select public.is_platform_owner() or public.is_company_owner(cid) or exists (
     select 1 from public.company_members
     where company_id = cid and uid = auth.uid() and is_active = true
   );
@@ -447,7 +454,9 @@ as $$
   limit 1;
 $$;
 
--- Safe public share lookup by exact token
+-- Safe public share metadata lookup by exact token
+-- Never exposes password_hash, salt, or protected/expired payloads to callers.
+drop function if exists public.get_public_share(text);
 create or replace function public.get_public_share(p_token text)
 returns table (
   token text,
@@ -459,8 +468,8 @@ returns table (
   file_name text,
   file_mime text,
   file_data_url text,
-  password_hash text,
-  salt text,
+  requires_password boolean,
+  is_expired boolean,
   expires_at text,
   is_active boolean,
   created_by uuid,
@@ -471,12 +480,122 @@ stable
 security definer
 set search_path = public
 as $$
-  select token, company_id, item_id, title, item_type, url_or_content,
-         file_name, file_mime, file_data_url, password_hash, salt,
-         expires_at, is_active, created_by, created_at
-  from public.public_shares
-  where token = p_token
+  select
+    ps.token,
+    ''::text as company_id,
+    ''::text as item_id,
+    ps.title,
+    ps.item_type,
+    case
+      when ps.is_active
+        and (ps.expires_at = '' or ps.expires_at::timestamptz >= now())
+        and ps.password_hash = ''
+      then ps.url_or_content
+      else ''::text
+    end as url_or_content,
+    case
+      when ps.is_active
+        and (ps.expires_at = '' or ps.expires_at::timestamptz >= now())
+        and ps.password_hash = ''
+      then ps.file_name
+      else ''::text
+    end as file_name,
+    case
+      when ps.is_active
+        and (ps.expires_at = '' or ps.expires_at::timestamptz >= now())
+        and ps.password_hash = ''
+      then ps.file_mime
+      else ''::text
+    end as file_mime,
+    case
+      when ps.is_active
+        and (ps.expires_at = '' or ps.expires_at::timestamptz >= now())
+        and ps.password_hash = ''
+      then ps.file_data_url
+      else ''::text
+    end as file_data_url,
+    (ps.password_hash <> '') as requires_password,
+    (ps.expires_at <> '' and ps.expires_at::timestamptz < now()) as is_expired,
+    ps.expires_at,
+    ps.is_active,
+    null::uuid as created_by,
+    ps.created_at
+  from public.public_shares ps
+  where ps.token = p_token
   limit 1;
+$$;
+
+-- Server-side password verification for protected public shares
+create or replace function public.unlock_public_share(p_token text, p_password text)
+returns table (
+  token text,
+  company_id text,
+  item_id text,
+  title text,
+  item_type text,
+  url_or_content text,
+  file_name text,
+  file_mime text,
+  file_data_url text,
+  requires_password boolean,
+  is_expired boolean,
+  expires_at text,
+  is_active boolean,
+  created_by uuid,
+  created_at timestamptz
+)
+language plpgsql
+stable
+security definer
+set search_path = public, extensions
+as $$
+declare
+  v_share record;
+  v_expected text;
+begin
+  select *
+  into v_share
+  from public.public_shares ps
+  where ps.token = p_token
+    and ps.is_active = true
+  limit 1;
+
+  if not found then
+    return;
+  end if;
+
+  if v_share.expires_at <> '' and v_share.expires_at::timestamptz < now() then
+    return;
+  end if;
+
+  if v_share.password_hash <> '' then
+    v_expected := encode(
+      extensions.digest(convert_to(coalesce(v_share.salt, '') || '::' || coalesce(p_password, ''), 'UTF8'), 'sha256'),
+      'hex'
+    );
+    if v_expected <> lower(v_share.password_hash) then
+      return;
+    end if;
+  end if;
+
+  return query
+  select
+    v_share.token,
+    ''::text,
+    ''::text,
+    v_share.title,
+    v_share.item_type,
+    v_share.url_or_content,
+    v_share.file_name,
+    v_share.file_mime,
+    v_share.file_data_url,
+    false,
+    false,
+    v_share.expires_at,
+    v_share.is_active,
+    null::uuid,
+    v_share.created_at;
+end;
 $$;
 
 -- Atomic company creation RPC (prevents partial rows across companies/members/directory/settings)
@@ -519,7 +638,8 @@ begin
     raise exception 'NOT_AUTHENTICATED' using errcode = '42501';
   end if;
 
-  if v_name = '' or v_slug !~ '^[a-z0-9\-]{2,64}$' then
+  if v_name = '' or v_slug !~ '^[a-z0-9\-]{2,64}$'
+     or v_slug = any(array['assets', 'src', 'api', 'share', 'public', 'index', 'owner', 'admin', 'superadmin', 'login', 'logout', 'signup', 'settings', 'dashboard']) then
     raise exception 'INVALID_COMPANY_SLUG' using errcode = '22023';
   end if;
 
@@ -966,6 +1086,7 @@ begin
 
   if new.company_id is distinct from old.company_id
      or new.uid is distinct from old.uid
+     or new.email is distinct from old.email
      or new.role is distinct from old.role
      or new.is_active is distinct from old.is_active
      or new.department_id is distinct from old.department_id
@@ -1064,7 +1185,7 @@ create policy "companies_update" on public.companies
   for update using (public.is_company_admin(id)) with check (public.is_company_admin(id));
 drop policy if exists "companies_delete" on public.companies;
 create policy "companies_delete" on public.companies
-  for delete using (public.is_company_owner(id));
+  for delete using (public.is_company_owner(id) or public.is_platform_owner());
 
 -- company_members
 drop policy if exists "members_select" on public.company_members;
@@ -1236,14 +1357,10 @@ create policy "content_delete" on public.content_items
     or (public.is_company_member(company_id) and created_by = auth.uid())
   );
 
--- attendance
+-- attendance (all active company members can view team attendance; writes stay restricted to self/admin)
 drop policy if exists "attendance_select" on public.attendance;
 create policy "attendance_select" on public.attendance
-  for select using (
-    public.is_company_member(company_id) and (
-      public.is_company_manager_or_admin(company_id) or user_id = auth.uid()
-    )
-  );
+  for select using (public.is_company_member(company_id));
 drop policy if exists "attendance_insert" on public.attendance;
 create policy "attendance_insert" on public.attendance
   for insert with check (
@@ -1420,9 +1537,18 @@ grant select, insert, update, delete on table
   public.notifications
 to authenticated;
 
--- Function execution grants
+-- Function execution grants (explicit least-privilege)
+revoke execute on function public.is_platform_owner() from public, anon;
+revoke execute on function public.get_my_invite(text) from public, anon;
+revoke execute on function public.create_company_workspace(text, text, text, text, text, text, text, text, text) from public, anon;
+revoke execute on function public.join_company_by_slug(text, text, text, text, text, text) from public, anon;
+revoke execute on function public.request_or_join_company_by_slug(text, text, text, text, text, text) from public, anon;
+revoke execute on function public.admin_activate_created_member(text, uuid, text, text, text, text, text, text, text) from public, anon;
+revoke execute on function public.admin_reset_member_password(text, uuid, text) from public, anon;
+
 grant execute on function public.resolve_company_by_slug(text) to anon, authenticated;
 grant execute on function public.get_public_share(text) to anon, authenticated;
+grant execute on function public.unlock_public_share(text, text) to anon, authenticated;
 
 grant execute on function public.is_platform_owner() to authenticated;
 grant execute on function public.is_company_owner(text) to authenticated;
@@ -1436,6 +1562,205 @@ grant execute on function public.join_company_by_slug(text, text, text, text, te
 grant execute on function public.request_or_join_company_by_slug(text, text, text, text, text, text) to authenticated;
 grant execute on function public.admin_activate_created_member(text, uuid, text, text, text, text, text, text, text) to authenticated;
 grant execute on function public.admin_reset_member_password(text, uuid, text) to authenticated;
+
+-- 7. Platform Owner (Super Admin) Console RPCs
+-- Every RPC enforces public.is_platform_owner() strictly on the server.
+
+create or replace function public.platform_list_companies()
+returns table (
+  company_id text,
+  name text,
+  slug text,
+  industry text,
+  owner_uid uuid,
+  owner_name text,
+  owner_email text,
+  owner_phone text,
+  is_active boolean,
+  member_count bigint,
+  active_member_count bigint,
+  task_count bigint,
+  created_at timestamptz,
+  updated_at timestamptz
+)
+language plpgsql
+stable
+security definer
+set search_path = public, auth
+as $$
+begin
+  if auth.uid() is null or not public.is_platform_owner() then
+    raise exception 'PERMISSION_DENIED' using errcode = '42501';
+  end if;
+
+  return query
+  select
+    c.id as company_id,
+    c.name,
+    c.slug,
+    c.industry,
+    c.owner_uid,
+    coalesce(nullif(trim(m_own.full_name), ''), nullif(trim(u.raw_user_meta_data ->> 'full_name'), ''), split_part(coalesce(u.email, ''), '@', 1), 'Owner') as owner_name,
+    coalesce(u.email, m_own.email, '') as owner_email,
+    coalesce(nullif(m_own.phone, ''), u.phone, '') as owner_phone,
+    c.is_active,
+    (select count(*) from public.company_members cm where cm.company_id = c.id) as member_count,
+    (select count(*) from public.company_members cm where cm.company_id = c.id and cm.is_active = true) as active_member_count,
+    (select count(*) from public.company_tasks tk where tk.company_id = c.id) as task_count,
+    c.created_at,
+    c.updated_at
+  from public.companies c
+  left join auth.users u on u.id = c.owner_uid
+  left join public.company_members m_own on m_own.company_id = c.id and m_own.uid = c.owner_uid
+  order by c.created_at desc;
+end;
+$$;
+
+create or replace function public.platform_list_company_owners()
+returns table (
+  owner_uid uuid,
+  owner_name text,
+  owner_email text,
+  owner_phone text,
+  company_count bigint,
+  active_company_count bigint,
+  total_employees bigint,
+  is_active boolean,
+  last_sign_in_at timestamptz,
+  created_at timestamptz
+)
+language plpgsql
+stable
+security definer
+set search_path = public, auth
+as $$
+begin
+  if auth.uid() is null or not public.is_platform_owner() then
+    raise exception 'PERMISSION_DENIED' using errcode = '42501';
+  end if;
+
+  return query
+  with owner_agg as (
+    select
+      c.owner_uid,
+      count(*)::bigint as company_count,
+      count(*) filter (where c.is_active = true)::bigint as active_company_count,
+      coalesce(sum((select count(*) from public.company_members cm where cm.company_id = c.id)), 0)::bigint as total_employees,
+      bool_or(c.is_active) as any_active,
+      min(c.created_at) as first_company_at
+    from public.companies c
+    group by c.owner_uid
+  )
+  select
+    oa.owner_uid,
+    coalesce(
+      nullif(trim(u.raw_user_meta_data ->> 'full_name'), ''),
+      (select nullif(trim(m.full_name), '') from public.company_members m where m.uid = oa.owner_uid order by m.created_at asc limit 1),
+      split_part(coalesce(u.email, ''), '@', 1),
+      'Owner'
+    ) as owner_name,
+    coalesce(u.email, '') as owner_email,
+    coalesce(
+      u.phone,
+      (select nullif(trim(m.phone), '') from public.company_members m where m.uid = oa.owner_uid and m.phone <> '' limit 1),
+      ''
+    ) as owner_phone,
+    oa.company_count,
+    oa.active_company_count,
+    oa.total_employees,
+    coalesce(oa.any_active, false) as is_active,
+    u.last_sign_in_at,
+    coalesce(u.created_at, oa.first_company_at) as created_at
+  from owner_agg oa
+  left join auth.users u on u.id = oa.owner_uid
+  order by coalesce(u.created_at, oa.first_company_at) desc;
+end;
+$$;
+
+create or replace function public.platform_update_company(
+  p_company_id text,
+  p_name text,
+  p_slug text,
+  p_industry text default '',
+  p_is_active boolean default true
+)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_name text := left(trim(coalesce(p_name, '')), 120);
+  v_slug text := lower(regexp_replace(trim(coalesce(p_slug, '')), '[^a-z0-9\-]', '-', 'g'));
+  v_industry text := left(trim(coalesce(p_industry, '')), 80);
+begin
+  if auth.uid() is null or not public.is_platform_owner() then
+    raise exception 'PERMISSION_DENIED' using errcode = '42501';
+  end if;
+
+  v_slug := regexp_replace(v_slug, '-+', '-', 'g');
+  v_slug := trim(both '-' from v_slug);
+
+  if v_name = '' or char_length(v_slug) < 2 or char_length(v_slug) > 64
+     or v_slug = any(array['assets', 'src', 'api', 'share', 'public', 'index', 'owner', 'admin', 'superadmin', 'login', 'logout', 'signup', 'settings', 'dashboard']) then
+    raise exception 'INVALID_COMPANY_SLUG' using errcode = '22023';
+  end if;
+
+  if exists (
+    select 1 from public.companies
+    where slug = v_slug and id <> p_company_id
+  ) then
+    raise exception 'SLUG_TAKEN' using errcode = '23505';
+  end if;
+
+  update public.companies
+    set name = v_name,
+        slug = v_slug,
+        industry = v_industry,
+        is_active = coalesce(p_is_active, true),
+        updated_at = now()
+    where id = p_company_id;
+
+  if not found then
+    raise exception 'COMPANY_NOT_FOUND' using errcode = 'P0002';
+  end if;
+
+  update public.company_settings
+    set company_name = v_name,
+        updated_at = now()
+    where company_id = p_company_id;
+end;
+$$;
+
+create or replace function public.platform_delete_company(
+  p_company_id text
+)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if auth.uid() is null or not public.is_platform_owner() then
+    raise exception 'PERMISSION_DENIED' using errcode = '42501';
+  end if;
+
+  delete from public.companies where id = p_company_id;
+  if not found then
+    raise exception 'COMPANY_NOT_FOUND' using errcode = 'P0002';
+  end if;
+end;
+$$;
+
+revoke execute on function public.platform_list_companies() from public, anon;
+revoke execute on function public.platform_list_company_owners() from public, anon;
+revoke execute on function public.platform_update_company(text, text, text, text, boolean) from public, anon;
+revoke execute on function public.platform_delete_company(text) from public, anon;
+
+grant execute on function public.platform_list_companies() to authenticated;
+grant execute on function public.platform_list_company_owners() to authenticated;
+grant execute on function public.platform_update_company(text, text, text, text, boolean) to authenticated;
+grant execute on function public.platform_delete_company(text) to authenticated;
 
 -- Reload PostgREST schema cache
 notify pgrst, 'reload schema';

@@ -1,7 +1,7 @@
 import React from 'react';
 import { Lock, ExternalLink, Download, FileText, AlertTriangle, ArrowLeft } from 'lucide-react';
-import { fetchPublicShare } from '../lib/store';
-import { hashSharePassword, safeHttpUrl } from '../lib/supabase';
+import { fetchPublicShare, unlockPublicShare } from '../lib/store';
+import { hashSharePassword, safeDownloadDataUrl, safeHttpUrl } from '../lib/supabase';
 import { formatDhakaDateTime } from '../lib/dhaka';
 import { t } from '../lib/i18n';
 import { BrandLogo } from './BrandLogo';
@@ -34,11 +34,12 @@ export function PublicShareView({
         if (!active) return;
         if (!res || !res.isActive) {
           setError(t(lang, 'shareNotFound'));
-        } else if (res.expiresAt && new Date(res.expiresAt).getTime() < Date.now()) {
+        } else if (res.isExpired || (res.expiresAt && new Date(res.expiresAt).getTime() < Date.now())) {
           setError(t(lang, 'shareExpired'));
         } else {
           setShare(res);
-          setUnlocked(!res.passwordHash);
+          const needsPw = Boolean(res.requiresPassword || res.passwordHash);
+          setUnlocked(!needsPw);
         }
       })
       .catch(() => {
@@ -54,13 +55,28 @@ export function PublicShareView({
 
   const handleUnlock = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!share?.passwordHash || !share?.salt) return;
+    if (!share) return;
     setPwError('');
-    const h = await hashSharePassword(password, share.salt);
-    if (h === share.passwordHash) {
-      setUnlocked(true);
-    } else {
-      setPwError(t(lang, 'shareWrongPassword'));
+    try {
+      const unlockedShare = await unlockPublicShare(token, password);
+      if (unlockedShare) {
+        setShare(unlockedShare);
+        setUnlocked(true);
+      } else {
+        setPwError(t(lang, 'shareWrongPassword'));
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (msg === 'SHARE_UNLOCK_SCHEMA_MISSING' && share.passwordHash && share.salt) {
+        const h = await hashSharePassword(password, share.salt);
+        if (h === share.passwordHash) {
+          setUnlocked(true);
+        } else {
+          setPwError(t(lang, 'shareWrongPassword'));
+        }
+      } else {
+        setPwError(t(lang, 'shareWrongPassword'));
+      }
     }
   };
 
@@ -149,9 +165,9 @@ export function PublicShareView({
                   <FileText className="w-5 h-5 text-orange-600" />
                   <span className="text-sm font-medium">{share.fileName || 'Shared File'}</span>
                 </div>
-                {share.fileDataUrl && (
+                {share.fileDataUrl && safeDownloadDataUrl(share.fileDataUrl) !== '#' && (
                   <a
-                    href={share.fileDataUrl}
+                    href={safeDownloadDataUrl(share.fileDataUrl)}
                     download={share.fileName || 'download'}
                     className={btnPrimaryCls}
                   >

@@ -28,6 +28,8 @@ import {
   type LeaveRequest,
   type Notice,
   type NotificationType,
+  type PlatformCompanySummary,
+  type PlatformOwnerSummary,
   type PublicShare,
   type SharedFolder,
   type SharedItem,
@@ -290,8 +292,8 @@ function mapSharedItem(r: Row): SharedItem {
 function mapPublicShare(r: Row): PublicShare {
   return {
     id: r.token,
-    companyId: r.company_id,
-    itemId: r.item_id,
+    companyId: r.company_id ?? '',
+    itemId: r.item_id ?? '',
     title: r.title ?? '',
     itemType: r.item_type ?? 'link',
     urlOrContent: r.url_or_content ?? '',
@@ -300,6 +302,8 @@ function mapPublicShare(r: Row): PublicShare {
     fileDataUrl: r.file_data_url ?? '',
     passwordHash: r.password_hash ?? '',
     salt: r.salt ?? '',
+    requiresPassword: Boolean(r.requires_password ?? r.password_hash),
+    isExpired: Boolean(r.is_expired),
     expiresAt: r.expires_at ?? '',
     isActive: r.is_active !== false,
     createdBy: r.created_by ?? '',
@@ -849,6 +853,29 @@ export async function ensureCompanyMemberProfile(
   const email = isPhoneAcct ? '' : rawEmail;
   const phone = user.phone?.trim() ?? '';
   const isOwner = company?.ownerUid === user.uid;
+
+  // Platform owner inspecting another user's workspace gets an in-memory admin profile
+  // so they don't pollute the customer's employee directory or attendance sheet.
+  if (!isOwner && isPlatformOwnerEmail(user.email)) {
+    return {
+      uid: user.uid,
+      email,
+      phone,
+      fullName: user.displayName?.trim() || 'Software Owner',
+      avatarUrl: user.photoURL || GENERATED_ASSETS.avatarAdmin,
+      designation: 'Software Owner',
+      departmentId: '',
+      role: 'admin',
+      joinDate: getDhakaDateStr(),
+      isActive: true,
+      annualLeaveQuota: 14,
+      sickLeaveQuota: 10,
+      casualLeaveQuota: 10,
+      preferredLang: 'bn',
+      preferredTheme: 'light',
+    };
+  }
+
   const fullName = user.displayName?.trim() || phone || (email ? email.split('@')[0] : 'Team Member');
   const avatarUrl = user.photoURL || (isOwner ? GENERATED_ASSETS.avatarAdmin : GENERATED_ASSETS.avatarEmployee);
   const role: UserRole = isOwner ? 'admin' : 'employee';
@@ -1785,6 +1812,25 @@ export async function fetchPublicShare(token: string): Promise<PublicShare | nul
   return row ? mapPublicShare(row) : null;
 }
 
+export async function unlockPublicShare(token: string, password: string): Promise<PublicShare | null> {
+  const { data, error } = await supabase.rpc('unlock_public_share', {
+    p_token: token,
+    p_password: password,
+  });
+  if (error) {
+    const rpcMissing =
+      error.code === 'PGRST202' ||
+      error.code === '42883' ||
+      error.message.toLowerCase().includes('could not find the function');
+    if (rpcMissing) {
+      throw new Error('SHARE_UNLOCK_SCHEMA_MISSING');
+    }
+    handleDbError(error, OperationType.GET, 'unlock_public_share');
+  }
+  const row = Array.isArray(data) ? data[0] : data;
+  return row ? mapPublicShare(row) : null;
+}
+
 export async function fetchNotices(companyId: string): Promise<Notice[]> {
   const { data, error } = await supabase
     .from('notices')
@@ -2011,6 +2057,7 @@ export async function fetchAppBranding(): Promise<AppBranding | null> {
   if (!data) return null;
   return {
     ownerUid: data.owner_uid ?? '',
+    siteTitle: data.site_title ?? '',
     brandNameBn: data.brand_name_bn ?? '',
     brandNameEn: data.brand_name_en ?? '',
     logoDataUrl: data.logo_data_url ?? '',
@@ -2023,6 +2070,7 @@ export async function fetchAppBranding(): Promise<AppBranding | null> {
 
 export async function saveAppBranding(payload: {
   ownerUid: string;
+  siteTitle?: string;
   brandNameBn: string;
   brandNameEn: string;
   logoDataUrl: string;
@@ -2039,22 +2087,37 @@ export async function saveAppBranding(payload: {
     logo_url: payload.logoUrl.trim().slice(0, 500),
     updated_at: new Date().toISOString(),
   };
+  const siteTitle = (payload.siteTitle ?? '').trim().slice(0, 120);
   const faviconDataUrl = (payload.faviconDataUrl ?? '').trim().slice(0, 120000);
   const faviconUrl = (payload.faviconUrl ?? '').trim().slice(0, 500);
 
   const { error } = await supabase.from('app_branding').upsert({
     ...basePayload,
+    site_title: siteTitle,
     favicon_data_url: faviconDataUrl,
     favicon_url: faviconUrl,
   });
 
   if (error) {
+    const errLower = error.message.toLowerCase();
+    const missingSiteTitle =
+      (error.code === '42703' || error.code === 'PGRST204') && errLower.includes('site_title');
     const missingFaviconColumn =
       error.code === '42703' ||
       error.code === 'PGRST204' ||
-      error.message.toLowerCase().includes('favicon_');
+      errLower.includes('favicon_');
 
-    if (missingFaviconColumn) {
+    if (missingSiteTitle) {
+      const { error: retryErr } = await supabase.from('app_branding').upsert({
+        ...basePayload,
+        favicon_data_url: faviconDataUrl,
+        favicon_url: faviconUrl,
+      });
+      if (retryErr) handleDbError(retryErr, OperationType.WRITE, 'app_branding/main');
+      if (siteTitle) {
+        throw new Error('SITE_TITLE_SCHEMA_MISSING');
+      }
+    } else if (missingFaviconColumn) {
       if (faviconDataUrl || faviconUrl) {
         const { error: fallbackErr } = await supabase.from('app_branding').upsert(basePayload);
         if (fallbackErr) handleDbError(fallbackErr, OperationType.WRITE, 'app_branding/main');
@@ -2069,6 +2132,7 @@ export async function saveAppBranding(payload: {
 
   return {
     ownerUid: basePayload.owner_uid,
+    siteTitle,
     brandNameBn: basePayload.brand_name_bn,
     brandNameEn: basePayload.brand_name_en,
     logoDataUrl: basePayload.logo_data_url,
@@ -2076,4 +2140,95 @@ export async function saveAppBranding(payload: {
     faviconDataUrl,
     faviconUrl,
   };
+}
+
+export async function fetchPlatformCompanies(): Promise<PlatformCompanySummary[]> {
+  const { data, error } = await supabase.rpc('platform_list_companies');
+  if (error) {
+    if (
+      error.code === 'PGRST202' ||
+      error.code === '42883' ||
+      error.message.toLowerCase().includes('could not find the function')
+    ) {
+      throw new Error('PLATFORM_SCHEMA_MISSING');
+    }
+    handleDbError(error, OperationType.LIST, 'platform_list_companies');
+  }
+  return ((data ?? []) as Row[]).map((r) => ({
+    companyId: String(r.company_id ?? ''),
+    name: String(r.name ?? ''),
+    slug: String(r.slug ?? ''),
+    industry: String(r.industry ?? ''),
+    ownerUid: String(r.owner_uid ?? ''),
+    ownerName: String(r.owner_name ?? 'Owner'),
+    ownerEmail: String(r.owner_email ?? ''),
+    ownerPhone: String(r.owner_phone ?? ''),
+    isActive: r.is_active !== false,
+    memberCount: Number(r.member_count ?? 0),
+    activeMemberCount: Number(r.active_member_count ?? 0),
+    taskCount: Number(r.task_count ?? 0),
+    createdAt: r.created_at ? String(r.created_at) : undefined,
+    updatedAt: r.updated_at ? String(r.updated_at) : undefined,
+  }));
+}
+
+export async function fetchPlatformOwners(): Promise<PlatformOwnerSummary[]> {
+  const { data, error } = await supabase.rpc('platform_list_company_owners');
+  if (error) {
+    if (
+      error.code === 'PGRST202' ||
+      error.code === '42883' ||
+      error.message.toLowerCase().includes('could not find the function')
+    ) {
+      throw new Error('PLATFORM_SCHEMA_MISSING');
+    }
+    handleDbError(error, OperationType.LIST, 'platform_list_company_owners');
+  }
+  return ((data ?? []) as Row[]).map((r) => ({
+    ownerUid: String(r.owner_uid ?? ''),
+    ownerName: String(r.owner_name ?? 'Owner'),
+    ownerEmail: String(r.owner_email ?? ''),
+    ownerPhone: String(r.owner_phone ?? ''),
+    companyCount: Number(r.company_count ?? 0),
+    activeCompanyCount: Number(r.active_company_count ?? 0),
+    totalEmployees: Number(r.total_employees ?? 0),
+    isActive: r.is_active !== false,
+    lastSignInAt: r.last_sign_in_at ? String(r.last_sign_in_at) : null,
+    createdAt: r.created_at ? String(r.created_at) : undefined,
+  }));
+}
+
+export async function platformUpdateCompany(params: {
+  companyId: string;
+  name: string;
+  slug: string;
+  industry: string;
+  isActive: boolean;
+}): Promise<void> {
+  const cleanSlug = slugifyCompany(params.slug || params.name);
+  const { error } = await supabase.rpc('platform_update_company', {
+    p_company_id: params.companyId,
+    p_name: params.name.trim().slice(0, 120),
+    p_slug: cleanSlug,
+    p_industry: params.industry.trim().slice(0, 80),
+    p_is_active: params.isActive,
+  });
+  if (error) {
+    if (error.code === '23505' || error.message.includes('SLUG_TAKEN')) {
+      throw new Error('SLUG_TAKEN');
+    }
+    if (error.message.includes('INVALID_COMPANY_SLUG')) {
+      throw new Error('INVALID_COMPANY_SLUG');
+    }
+    handleDbError(error, OperationType.UPDATE, `companies/${params.companyId}`);
+  }
+}
+
+export async function platformDeleteCompany(companyId: string): Promise<void> {
+  const { error } = await supabase.rpc('platform_delete_company', {
+    p_company_id: companyId,
+  });
+  if (error) {
+    handleDbError(error, OperationType.DELETE, `companies/${companyId}`);
+  }
 }

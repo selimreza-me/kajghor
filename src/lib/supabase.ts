@@ -207,6 +207,41 @@ export async function logOutUser() {
   if (error) throw error;
 }
 
+export async function changeOwnPassword(
+  email: string,
+  currentPassword: string,
+  newPassword: string,
+): Promise<void> {
+  const cleanEmail = email.trim().toLowerCase();
+  if (!cleanEmail) throw new Error('MISSING_EMAIL');
+  if (newPassword.length < 8 || newPassword.length > 128) {
+    throw new Error('WEAK_PASSWORD');
+  }
+
+  // Re-verify current password on an isolated client so wrong attempts never disrupt the active session
+  const verifyClient = createClient(supabaseUrl, supabasePublishableKey, {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+      detectSessionInUrl: false,
+      storageKey: 'kajghor_isolated_reauth',
+    },
+  });
+
+  const { error: reauthErr } = await verifyClient.auth.signInWithPassword({
+    email: cleanEmail,
+    password: currentPassword,
+  });
+  if (reauthErr) {
+    throw new Error('WRONG_CURRENT_PASSWORD');
+  }
+
+  const { error: updateErr } = await supabase.auth.updateUser({
+    password: newPassword,
+  });
+  if (updateErr) throw updateErr;
+}
+
 export enum OperationType {
   CREATE = 'create',
   UPDATE = 'update',
@@ -242,6 +277,27 @@ export function safeHttpUrl(raw?: string | null): string {
   } catch {
     return '#';
   }
+}
+
+const UNSAFE_DATA_URL_PREFIXES = [
+  'data:text/html',
+  'data:application/xhtml',
+  'data:image/svg+xml',
+  'data:text/javascript',
+  'data:application/javascript',
+];
+
+export function safeDownloadDataUrl(raw?: string | null): string {
+  const trimmed = (raw ?? '').trim();
+  if (!trimmed) return '#';
+  const lower = trimmed.toLowerCase();
+  if (lower.startsWith('data:')) {
+    if (UNSAFE_DATA_URL_PREFIXES.some((p) => lower.startsWith(p))) {
+      return '#';
+    }
+    return trimmed;
+  }
+  return safeHttpUrl(trimmed);
 }
 
 export function handleDbError(

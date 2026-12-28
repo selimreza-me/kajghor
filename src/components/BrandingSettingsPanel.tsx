@@ -77,6 +77,9 @@ export function BrandingSettingsPanel({
   onBrandingUpdated: (next: AppBranding) => void;
 }) {
   const isOwner = isPlatformOwnerEmail(currentUserEmail);
+  const [siteTitle, setSiteTitle] = React.useState(branding?.siteTitle ?? '');
+  const [brandNameBn, setBrandNameBn] = React.useState(branding?.brandNameBn ?? '');
+  const [brandNameEn, setBrandNameEn] = React.useState(branding?.brandNameEn ?? '');
   const [logoDataUrl, setLogoDataUrl] = React.useState(branding?.logoDataUrl ?? '');
   const [logoUrl, setLogoUrl] = React.useState(branding?.logoUrl ?? '');
   const [faviconDataUrl, setFaviconDataUrl] = React.useState(branding?.faviconDataUrl ?? '');
@@ -86,6 +89,9 @@ export function BrandingSettingsPanel({
   const [error, setError] = React.useState('');
 
   React.useEffect(() => {
+    setSiteTitle(branding?.siteTitle ?? '');
+    setBrandNameBn(branding?.brandNameBn ?? '');
+    setBrandNameEn(branding?.brandNameEn ?? '');
     setLogoDataUrl(branding?.logoDataUrl ?? '');
     setLogoUrl(branding?.logoUrl ?? '');
     setFaviconDataUrl(branding?.faviconDataUrl ?? '');
@@ -94,8 +100,9 @@ export function BrandingSettingsPanel({
 
   const previewBranding: AppBranding = {
     ownerUid: branding?.ownerUid || currentUserUid,
-    brandNameBn: '',
-    brandNameEn: '',
+    siteTitle,
+    brandNameBn,
+    brandNameEn,
     logoDataUrl,
     logoUrl,
     faviconDataUrl,
@@ -160,8 +167,9 @@ export function BrandingSettingsPanel({
     try {
       const updated = await saveAppBranding({
         ownerUid: branding?.ownerUid || currentUserUid,
-        brandNameBn: branding?.brandNameBn ?? '',
-        brandNameEn: branding?.brandNameEn ?? '',
+        siteTitle: siteTitle.trim(),
+        brandNameBn: brandNameBn.trim(),
+        brandNameEn: brandNameEn.trim(),
         logoDataUrl,
         logoUrl: logoDataUrl ? '' : cleanLogoUrl,
         faviconDataUrl,
@@ -169,11 +177,20 @@ export function BrandingSettingsPanel({
       });
       onBrandingUpdated(updated);
       applyAppFavicon(updated);
+      if (updated.siteTitle?.trim()) {
+        document.title = updated.siteTitle.trim();
+      }
       setSaved(true);
       window.setTimeout(() => setSaved(false), 2500);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      if (msg === 'FAVICON_SCHEMA_MISSING') {
+      if (msg === 'SITE_TITLE_SCHEMA_MISSING') {
+        setError(
+          lang === 'bn'
+            ? 'টাইটেল সেভ করতে Supabase SQL Editor-এ আপডেট করা supabase/schema.sql একবার রান করুন।'
+            : 'Please run the updated supabase/schema.sql once in Supabase SQL Editor to save the software title.',
+        );
+      } else if (msg === 'FAVICON_SCHEMA_MISSING') {
         setError(t(lang, 'brandingFaviconSchemaMissing'));
       } else {
         setError(msg);
@@ -196,6 +213,51 @@ export function BrandingSettingsPanel({
       <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
         {t(lang, 'brandingDesc')}
       </p>
+
+      {/* Title & Brand Names */}
+      <div className="space-y-3 pb-4 border-b border-slate-200 dark:border-slate-800">
+        <div>
+          <label className={labelCls}>
+            {lang === 'bn' ? 'সফটওয়্যার টাইটেল (Browser Tab Title)' : 'Software Title (Browser Tab Title)'}
+          </label>
+          <input
+            type="text"
+            value={siteTitle}
+            onChange={(e) => setSiteTitle(e.target.value)}
+            placeholder={lang === 'bn' ? 'যেমন: কাজঘর — টিম ম্যানেজমেন্ট সফটওয়্যার' : 'e.g. KajGhor — Team Management Software'}
+            className={inputCls}
+            maxLength={120}
+          />
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label className={labelCls}>
+              {lang === 'bn' ? 'ব্র্যান্ড নাম (বাংলা)' : 'Brand Name (Bengali)'}
+            </label>
+            <input
+              type="text"
+              value={brandNameBn}
+              onChange={(e) => setBrandNameBn(e.target.value)}
+              placeholder="কাজঘর"
+              className={inputCls}
+              maxLength={80}
+            />
+          </div>
+          <div>
+            <label className={labelCls}>
+              {lang === 'bn' ? 'ব্র্যান্ড নাম (English)' : 'Brand Name (English)'}
+            </label>
+            <input
+              type="text"
+              value={brandNameEn}
+              onChange={(e) => setBrandNameEn(e.target.value)}
+              placeholder="KajGhor"
+              className={inputCls}
+              maxLength={80}
+            />
+          </div>
+        </div>
+      </div>
 
       {/* Main Logo Section */}
       <div className="space-y-3">
@@ -284,7 +346,7 @@ export function BrandingSettingsPanel({
               className="w-4 h-4 rounded-sm object-contain shrink-0"
             />
             <span className="text-xs font-medium text-slate-800 dark:text-slate-100 truncate">
-              {t(lang, 'brand')} — Dashboard
+              {siteTitle.trim() || `${(lang === 'bn' ? brandNameBn : brandNameEn).trim() || t(lang, 'brand')} — Dashboard`}
             </span>
           </div>
         </div>

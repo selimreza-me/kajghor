@@ -354,12 +354,16 @@ export function DashboardView({
                     ? t(lang, 'attHalfDay')
                     : rec.status === 'leave'
                       ? t(lang, 'attLeave')
-                      : t(lang, 'attPresent')
+                      : rec.status === 'absent'
+                        ? t(lang, 'attAbsent')
+                        : t(lang, 'attPresent')
                 : t(lang, 'attAbsent');
               const cls = rec
                 ? rec.status === 'late' || rec.status === 'half_day'
                   ? 'text-amber-700 dark:text-amber-400'
-                  : 'text-emerald-700 dark:text-emerald-400'
+                  : rec.status === 'absent'
+                    ? 'text-red-600 dark:text-red-400'
+                    : 'text-emerald-700 dark:text-emerald-400'
                 : 'text-slate-500 dark:text-slate-400';
               return (
                 <div key={member.uid} className="flex items-center justify-between gap-3 py-2.5">

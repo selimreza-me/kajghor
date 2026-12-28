@@ -416,7 +416,9 @@ export function AttendanceLeaveView({
                       <td className="py-2.5 px-4 font-medium">{r.userName}</td>
                       <td className="py-2.5 px-4 font-mono tabular-nums text-xs">
                         {formatDhakaTimeOnly(r.checkInAt, lang)}
-                        {r.checkInLocation ? ` · ${r.checkInLocation}` : ''}
+                        {(isMgrOrAdmin || r.userId === profile.uid) && r.checkInLocation
+                          ? ` · ${r.checkInLocation}`
+                          : ''}
                       </td>
                       <td className="py-2.5 px-4 font-mono tabular-nums text-xs">
                         {formatDhakaTimeOnly(r.checkOutAt, lang)}

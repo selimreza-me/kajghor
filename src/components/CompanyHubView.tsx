@@ -10,15 +10,13 @@ import {
   Moon,
   Sun,
   LogOut,
-  Image as ImageIcon,
   Trash2,
 } from 'lucide-react';
 import { formatAccountIdentifier, isPermissionDeniedError, logOutUser } from '../lib/supabase';
-import { createCompanyWorkspace, deleteCompany, isPlatformOwnerEmail, joinCompanyBySlug } from '../lib/store';
+import { createCompanyWorkspace, deleteCompany, joinCompanyBySlug } from '../lib/store';
 import { buildCompanyUrl, slugifyCompany } from '../lib/dhaka';
 import { t } from '../lib/i18n';
 import { BrandLogo } from './BrandLogo';
-import { BrandingSettingsPanel } from './BrandingSettingsPanel';
 import { Modal, EmptyState, btnPrimaryCls, btnSecondaryCls, inputCls, labelCls } from './ui';
 import type { AppBranding, LangCode, ThemeMode, UserCompanyMembership } from '../types';
 
@@ -30,7 +28,6 @@ export function CompanyHubView({
   memberships,
   onSelectCompany,
   onRefreshMemberships,
-  onBrandingUpdated,
   onToggleLang,
   onToggleTheme,
 }: {
@@ -47,12 +44,9 @@ export function CompanyHubView({
   memberships: UserCompanyMembership[];
   onSelectCompany: (m: UserCompanyMembership) => void;
   onRefreshMemberships: () => Promise<void>;
-  onBrandingUpdated: (next: AppBranding) => void;
   onToggleLang: () => void;
   onToggleTheme: () => void;
 }) {
-  const isSoftwareOwner = isPlatformOwnerEmail(user.email);
-  const [brandingOpen, setBrandingOpen] = React.useState(false);
   const [createOpen, setCreateOpen] = React.useState(false);
   const [joinOpen, setJoinOpen] = React.useState(false);
   const [name, setName] = React.useState('');
@@ -169,16 +163,6 @@ export function CompanyHubView({
         <BrandLogo lang={lang} branding={branding} size="md" />
 
         <div className="flex items-center gap-2 shrink-0">
-          {isSoftwareOwner && (
-            <button
-              type="button"
-              onClick={() => setBrandingOpen(true)}
-              className={btnSecondaryCls + ' !py-1.5 !px-3 !text-xs'}
-            >
-              <ImageIcon className="w-3.5 h-3.5 text-orange-600 dark:text-orange-400" />
-              <span className="hidden sm:inline">{t(lang, 'brandingButton')}</span>
-            </button>
-          )}
           <button
             type="button"
             onClick={onToggleLang}
@@ -416,20 +400,6 @@ export function CompanyHubView({
         </form>
       </Modal>
 
-      <Modal
-        open={brandingOpen}
-        title={t(lang, 'brandingTitle')}
-        onClose={() => setBrandingOpen(false)}
-        maxWidth="max-w-xl"
-      >
-        <BrandingSettingsPanel
-          lang={lang}
-          currentUserUid={user.uid}
-          currentUserEmail={user.email}
-          branding={branding}
-          onBrandingUpdated={onBrandingUpdated}
-        />
-      </Modal>
       <Modal
         open={Boolean(deleteTarget)}
         title={lang === 'bn' ? 'কোম্পানি মুছে ফেলবেন?' : 'Delete Company?'}

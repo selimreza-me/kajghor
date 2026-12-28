@@ -19,6 +19,8 @@ import {
   X,
   Building2,
   ArrowLeftRight,
+  ShieldCheck,
+  ArrowLeft,
 } from 'lucide-react';
 import { supabase, logOutUser, mapSupabaseUser, type AppAuthUser } from './lib/supabase';
 import {
@@ -41,6 +43,7 @@ import {
   fetchTodos,
   fetchUserMemberships,
   fetchUsersScoped,
+  isPlatformOwnerEmail,
   markNotificationsRead,
   requestOrJoinCompanyBySlug,
   resolveCompanyBySlug,
@@ -48,15 +51,19 @@ import {
 } from './lib/store';
 import {
   DEFAULT_COMPANY_SETTINGS,
+  isOwnerRouteLocation,
   readCompanySlugFromLocation,
   replaceCompanyUrl,
+  replaceOwnerUrl,
 } from './lib/dhaka';
 import { applyAppFavicon } from './lib/favicon';
 import { t, type TranslationKey } from './lib/i18n';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LoginView } from './components/LoginView';
 import { EmployeeLoginView } from './components/EmployeeLoginView';
+import { OwnerLoginView } from './components/OwnerLoginView';
 import { CompanyHubView } from './components/CompanyHubView';
+import { SuperAdminView } from './components/SuperAdminView';
 import { PublicShareView } from './components/PublicShareView';
 import { DashboardView } from './components/DashboardView';
 import { TodosView } from './components/TodosView';
@@ -114,6 +121,7 @@ export default function App() {
     const params = new URLSearchParams(window.location.search);
     return params.get('share');
   });
+  const [ownerRoute, setOwnerRoute] = React.useState<boolean>(() => isOwnerRouteLocation());
   const [requestedSlug, setRequestedSlug] = React.useState<string | null>(() => {
     const parsed = readCompanySlugFromLocation();
     return parsed.slug;
@@ -121,17 +129,19 @@ export default function App() {
 
   // Clean up legacy ?company=<slug> query URLs into /<slug>
   React.useEffect(() => {
+    if (ownerRoute) return;
     const parsed = readCompanySlugFromLocation();
     if (parsed.fromLegacyQuery && parsed.slug && !shareToken) {
       replaceCompanyUrl(parsed.slug);
     }
-  }, [shareToken]);
+  }, [shareToken, ownerRoute]);
 
-  // Keep requestedSlug synced on browser back/forward navigation
+  // Keep ownerRoute and requestedSlug synced on browser back/forward navigation
   React.useEffect(() => {
     const onPopState = () => {
       const params = new URLSearchParams(window.location.search);
       setShareToken(params.get('share'));
+      setOwnerRoute(isOwnerRouteLocation());
       setRequestedSlug(readCompanySlugFromLocation().slug);
     };
     window.addEventListener('popstate', onPopState);
@@ -170,6 +180,7 @@ export default function App() {
     companyName: string;
     slug: string;
   } | null>(null);
+  const [enteredFromSuperAdmin, setEnteredFromSuperAdmin] = React.useState(false);
 
   // Per-company workspace data
   const [settings, setSettings] = React.useState<CompanySettings>(DEFAULT_COMPANY_SETTINGS);
@@ -214,6 +225,8 @@ export default function App() {
 
   React.useEffect(() => {
     applyAppFavicon(branding);
+    const customTitle = branding?.siteTitle?.trim();
+    document.title = customTitle || 'কাজঘর (KajGhor) — Team Management Software';
   }, [branding]);
 
   // Resolve requested /<slug> for dedicated employee login screen
@@ -270,6 +283,7 @@ export default function App() {
         setMemberships([]);
         setActiveCompany(null);
         setMembershipsReady(false);
+        setEnteredFromSuperAdmin(false);
         clearWorkspaceData();
       }
     });
@@ -282,6 +296,7 @@ export default function App() {
         setMemberships([]);
         setActiveCompany(null);
         setMembershipsReady(false);
+        setEnteredFromSuperAdmin(false);
         clearWorkspaceData();
       }
     });
@@ -309,6 +324,12 @@ export default function App() {
   // Resolve initial company panel after login
   React.useEffect(() => {
     if (!authReady || !authUser || shareToken) return;
+    // Stay strictly on the dedicated /owner console when owner visits /owner
+    if (ownerRoute) {
+      setMembershipsReady(true);
+      setActiveCompany(null);
+      return;
+    }
     // Skip re-fetching memberships when user just selected/created the active company for this slug
     if (activeCompanyRef.current && requestedSlug && activeCompanyRef.current.slug === requestedSlug) {
       return;
@@ -371,7 +392,7 @@ export default function App() {
     return () => {
       alive = false;
     };
-  }, [authReady, authUser, shareToken, requestedSlug, loadMemberships, lang]);
+  }, [authReady, authUser, shareToken, ownerRoute, requestedSlug, loadMemberships, lang]);
 
   const loadWorkspace = React.useCallback(async (u: AppAuthUser, company: UserCompanyMembership) => {
     setDataLoading(true);
@@ -468,11 +489,43 @@ export default function App() {
   };
 
   const handleSwitchCompany = () => {
+    const returnToOwner = enteredFromSuperAdmin;
     clearWorkspaceData();
     setAccessDeniedCompany(null);
     setActiveCompany(null);
     setDrawerOpen(false);
+    setEnteredFromSuperAdmin(false);
     window.localStorage.removeItem(LAST_COMPANY_KEY);
+    if (returnToOwner) {
+      replaceOwnerUrl();
+      setRequestedSlug(null);
+      setOwnerRoute(true);
+      return;
+    }
+    setOwnerRoute(false);
+    replaceCompanyUrl(null);
+    setRequestedSlug(null);
+    if (authUser) {
+      void loadMemberships(authUser);
+    }
+  };
+
+  const handleReturnToSuperAdmin = () => {
+    clearWorkspaceData();
+    setAccessDeniedCompany(null);
+    setActiveCompany(null);
+    setDrawerOpen(false);
+    setEnteredFromSuperAdmin(false);
+    window.localStorage.removeItem(LAST_COMPANY_KEY);
+    replaceOwnerUrl();
+    setRequestedSlug(null);
+    setOwnerRoute(true);
+  };
+
+  const handleGoHomeFromOwner = () => {
+    setEnteredFromSuperAdmin(false);
+    setActiveCompany(null);
+    setOwnerRoute(false);
     replaceCompanyUrl(null);
     setRequestedSlug(null);
     if (authUser) {
@@ -489,6 +542,7 @@ export default function App() {
   };
 
   const handleSelectSlugFromLogin = (slug: string) => {
+    setOwnerRoute(false);
     replaceCompanyUrl(slug);
     setRequestedSlug(slug);
   };
@@ -503,6 +557,7 @@ export default function App() {
     window.localStorage.removeItem(LAST_COMPANY_KEY);
     setAccessDeniedCompany(null);
     setActiveCompany(null);
+    setEnteredFromSuperAdmin(false);
     clearWorkspaceData();
     await logOutUser();
   };
@@ -523,6 +578,8 @@ export default function App() {
     setNotifications([]);
   };
 
+  const isPlatformOwner = Boolean(authUser && isPlatformOwnerEmail(authUser.email));
+  const isInspectingCustomer = Boolean(isPlatformOwner && activeCompany && !activeCompany.isOwner);
   const canViewEmployees = (profile?.role ?? activeCompany?.role) !== 'employee';
   const visibleNavItems = React.useMemo(
     () => (canViewEmployees ? NAV_ITEMS : NAV_ITEMS.filter((i) => i.id !== 'employees')),
@@ -569,6 +626,20 @@ export default function App() {
   }
 
   if (!authUser) {
+    if (ownerRoute) {
+      return (
+        <ErrorBoundary>
+          <OwnerLoginView
+            lang={lang}
+            theme={theme}
+            branding={branding}
+            onGoHome={handleGoHomeFromOwner}
+            onToggleLang={() => setLang((l) => (l === 'bn' ? 'en' : 'bn'))}
+            onToggleTheme={() => setTheme((th) => (th === 'light' ? 'dark' : 'light'))}
+          />
+        </ErrorBoundary>
+      );
+    }
     if (requestedSlug) {
       return (
         <ErrorBoundary>
@@ -597,6 +668,24 @@ export default function App() {
           theme={theme}
           branding={branding}
           onSelectSlug={handleSelectSlugFromLogin}
+          onToggleLang={() => setLang((l) => (l === 'bn' ? 'en' : 'bn'))}
+          onToggleTheme={() => setTheme((th) => (th === 'light' ? 'dark' : 'light'))}
+        />
+      </ErrorBoundary>
+    );
+  }
+
+  // Strictly protect /owner route: non-owners see access denied, never the owner panel
+  if (ownerRoute && !isPlatformOwner) {
+    return (
+      <ErrorBoundary>
+        <OwnerLoginView
+          lang={lang}
+          theme={theme}
+          branding={branding}
+          unauthorizedEmail={authUser.email}
+          onSignOut={() => void handleLogout()}
+          onGoHome={handleGoHomeFromOwner}
           onToggleLang={() => setLang((l) => (l === 'bn' ? 'en' : 'bn'))}
           onToggleTheme={() => setTheme((th) => (th === 'light' ? 'dark' : 'light'))}
         />
@@ -648,6 +737,34 @@ export default function App() {
     );
   }
 
+  if (!activeCompany && isPlatformOwner && ownerRoute) {
+    return (
+      <ErrorBoundary>
+        <SuperAdminView
+          lang={lang}
+          theme={theme}
+          branding={branding}
+          user={{
+            uid: authUser.uid,
+            email: authUser.email,
+            phone: authUser.phone,
+            displayName: authUser.displayName,
+            photoURL: authUser.photoURL,
+          }}
+          onBackToHub={handleGoHomeFromOwner}
+          onEnterCompany={(m) => {
+            setOwnerRoute(false);
+            setEnteredFromSuperAdmin(true);
+            handleSelectCompany(m);
+          }}
+          onBrandingUpdated={setBranding}
+          onToggleLang={() => setLang((l) => (l === 'bn' ? 'en' : 'bn'))}
+          onToggleTheme={() => setTheme((th) => (th === 'light' ? 'dark' : 'light'))}
+        />
+      </ErrorBoundary>
+    );
+  }
+
   if (!activeCompany) {
     return (
       <ErrorBoundary>
@@ -663,11 +780,13 @@ export default function App() {
             photoURL: authUser.photoURL,
           }}
           memberships={memberships}
-          onSelectCompany={handleSelectCompany}
+          onSelectCompany={(m) => {
+            setEnteredFromSuperAdmin(false);
+            handleSelectCompany(m);
+          }}
           onRefreshMemberships={async () => {
             await loadMemberships(authUser);
           }}
-          onBrandingUpdated={setBranding}
           onToggleLang={() => setLang((l) => (l === 'bn' ? 'en' : 'bn'))}
           onToggleTheme={() => setTheme((th) => (th === 'light' ? 'dark' : 'light'))}
         />
@@ -913,6 +1032,27 @@ export default function App() {
               </div>
             </div>
           </header>
+
+          {isInspectingCustomer && (
+            <div className="bg-slate-900 dark:bg-orange-950/90 text-white px-4 lg:px-8 py-2 flex flex-wrap items-center justify-between gap-2 text-xs border-b border-slate-800 dark:border-orange-900/60">
+              <div className="flex items-center gap-2 min-w-0">
+                <ShieldCheck className="w-4 h-4 text-orange-400 shrink-0" />
+                <span className="truncate">
+                  {lang === 'bn'
+                    ? `মালিক মোড: "${activeCompany.companyName}" অ্যাকাউন্টটি দেখছেন`
+                    : `Owner Mode: Viewing "${activeCompany.companyName}" workspace`}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={handleReturnToSuperAdmin}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-white/10 hover:bg-white/20 text-white font-medium cursor-pointer whitespace-nowrap transition-colors"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                {lang === 'bn' ? 'মালিক প্যানেলে ফিরুন' : 'Back to Owner Panel'}
+              </button>
+            </div>
+          )}
 
           {/* Main Content Viewport */}
           <main className="flex-1 p-4 lg:p-8 pb-24 lg:pb-10 max-w-[1400px] w-full mx-auto">

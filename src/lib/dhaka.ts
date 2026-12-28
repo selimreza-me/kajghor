@@ -217,7 +217,33 @@ export function slugifyCompany(input: string): string {
     .slice(0, 48);
 }
 
-const RESERVED_PATH_SEGMENTS = new Set(['assets', 'src', 'api', 'share', 'public', 'index']);
+export const OWNER_ROUTE_SLUG = 'owner';
+
+const RESERVED_PATH_SEGMENTS = new Set([
+  'assets',
+  'src',
+  'api',
+  'share',
+  'public',
+  'index',
+  'owner',
+  'admin',
+  'superadmin',
+  'login',
+  'logout',
+  'signup',
+  'settings',
+  'dashboard',
+]);
+
+export function isReservedCompanySlug(slug: string): boolean {
+  return RESERVED_PATH_SEGMENTS.has(slugifyCompany(slug));
+}
+
+export function isOwnerRouteLocation(loc: Location = window.location): boolean {
+  const path = loc.pathname.replace(/^\/+|\/+$/g, '').toLowerCase();
+  return path === OWNER_ROUTE_SLUG;
+}
 
 export function buildCompanyUrl(slug: string): string {
   const clean = slugifyCompany(slug);
@@ -232,7 +258,10 @@ export function readCompanySlugFromLocation(loc: Location = window.location): {
   const legacy = params.get('company');
   if (legacy) {
     const clean = slugifyCompany(legacy);
-    return { slug: clean.length >= 2 ? clean : null, fromLegacyQuery: true };
+    return {
+      slug: clean.length >= 2 && !RESERVED_PATH_SEGMENTS.has(clean) ? clean : null,
+      fromLegacyQuery: true,
+    };
   }
   const path = loc.pathname.replace(/^\/+|\/+$/g, '');
   if (!path || path.includes('/') || path.includes('.')) {
@@ -249,7 +278,16 @@ export function replaceCompanyUrl(slug: string | null): void {
   const url = new URL(window.location.href);
   url.searchParams.delete('company');
   const clean = slug ? slugifyCompany(slug) : '';
-  url.pathname = clean ? `/${clean}` : '/';
+  url.pathname = clean && !RESERVED_PATH_SEGMENTS.has(clean) ? `/${clean}` : '/';
+  const next = `${url.pathname}${url.search}${url.hash}`;
+  window.history.replaceState({}, '', next);
+}
+
+export function replaceOwnerUrl(): void {
+  const url = new URL(window.location.href);
+  url.searchParams.delete('company');
+  url.searchParams.delete('share');
+  url.pathname = `/${OWNER_ROUTE_SLUG}`;
   const next = `${url.pathname}${url.search}${url.hash}`;
   window.history.replaceState({}, '', next);
 }
