@@ -1595,20 +1595,25 @@ begin
 
   return query
   select
-    c.id as company_id,
-    c.name,
-    c.slug,
-    c.industry,
-    c.owner_uid,
-    coalesce(nullif(trim(m_own.full_name), ''), nullif(trim(u.raw_user_meta_data ->> 'full_name'), ''), split_part(coalesce(u.email, ''), '@', 1), 'Owner') as owner_name,
-    coalesce(u.email, m_own.email, '') as owner_email,
-    coalesce(nullif(m_own.phone, ''), u.phone, '') as owner_phone,
-    c.is_active,
-    (select count(*) from public.company_members cm where cm.company_id = c.id) as member_count,
-    (select count(*) from public.company_members cm where cm.company_id = c.id and cm.is_active = true) as active_member_count,
-    (select count(*) from public.company_tasks tk where tk.company_id = c.id) as task_count,
-    c.created_at,
-    c.updated_at
+    c.id::text as company_id,
+    c.name::text as name,
+    c.slug::text as slug,
+    c.industry::text as industry,
+    c.owner_uid::uuid as owner_uid,
+    coalesce(
+      nullif(trim(m_own.full_name::text), ''),
+      nullif(trim((u.raw_user_meta_data ->> 'full_name')::text), ''),
+      nullif(split_part(coalesce(u.email::text, ''), '@', 1), ''),
+      'Owner'
+    )::text as owner_name,
+    coalesce(nullif(u.email::text, ''), m_own.email::text, '')::text as owner_email,
+    coalesce(nullif(m_own.phone::text, ''), nullif(u.phone::text, ''), '')::text as owner_phone,
+    coalesce(c.is_active, true)::boolean as is_active,
+    (select count(*) from public.company_members cm where cm.company_id = c.id)::bigint as member_count,
+    (select count(*) from public.company_members cm where cm.company_id = c.id and cm.is_active = true)::bigint as active_member_count,
+    (select count(*) from public.company_tasks tk where tk.company_id = c.id)::bigint as task_count,
+    c.created_at::timestamptz as created_at,
+    c.updated_at::timestamptz as updated_at
   from public.companies c
   left join auth.users u on u.id = c.owner_uid
   left join public.company_members m_own on m_own.company_id = c.id and m_own.uid = c.owner_uid
@@ -1646,31 +1651,31 @@ begin
       count(*)::bigint as company_count,
       count(*) filter (where c.is_active = true)::bigint as active_company_count,
       coalesce(sum((select count(*) from public.company_members cm where cm.company_id = c.id)), 0)::bigint as total_employees,
-      bool_or(c.is_active) as any_active,
-      min(c.created_at) as first_company_at
+      bool_or(c.is_active)::boolean as any_active,
+      min(c.created_at)::timestamptz as first_company_at
     from public.companies c
     group by c.owner_uid
   )
   select
-    oa.owner_uid,
+    oa.owner_uid::uuid as owner_uid,
     coalesce(
-      nullif(trim(u.raw_user_meta_data ->> 'full_name'), ''),
-      (select nullif(trim(m.full_name), '') from public.company_members m where m.uid = oa.owner_uid order by m.created_at asc limit 1),
-      split_part(coalesce(u.email, ''), '@', 1),
+      nullif(trim((u.raw_user_meta_data ->> 'full_name')::text), ''),
+      (select nullif(trim(m.full_name::text), '') from public.company_members m where m.uid = oa.owner_uid order by m.created_at asc limit 1),
+      nullif(split_part(coalesce(u.email::text, ''), '@', 1), ''),
       'Owner'
-    ) as owner_name,
-    coalesce(u.email, '') as owner_email,
+    )::text as owner_name,
+    coalesce(u.email::text, '')::text as owner_email,
     coalesce(
-      u.phone,
-      (select nullif(trim(m.phone), '') from public.company_members m where m.uid = oa.owner_uid and m.phone <> '' limit 1),
+      nullif(u.phone::text, ''),
+      (select nullif(trim(m.phone::text), '') from public.company_members m where m.uid = oa.owner_uid and m.phone <> '' limit 1),
       ''
-    ) as owner_phone,
-    oa.company_count,
-    oa.active_company_count,
-    oa.total_employees,
-    coalesce(oa.any_active, false) as is_active,
-    u.last_sign_in_at,
-    coalesce(u.created_at, oa.first_company_at) as created_at
+    )::text as owner_phone,
+    oa.company_count::bigint as company_count,
+    oa.active_company_count::bigint as active_company_count,
+    oa.total_employees::bigint as total_employees,
+    coalesce(oa.any_active, false)::boolean as is_active,
+    u.last_sign_in_at::timestamptz as last_sign_in_at,
+    coalesce(u.created_at::timestamptz, oa.first_company_at::timestamptz)::timestamptz as created_at
   from owner_agg oa
   left join auth.users u on u.id = oa.owner_uid
   order by coalesce(u.created_at, oa.first_company_at) desc;
