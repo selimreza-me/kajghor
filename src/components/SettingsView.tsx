@@ -2,6 +2,7 @@ import React from 'react';
 import { Download, Check, Globe, Moon, Sun, Copy } from 'lucide-react';
 import { OperationType, handleDbError } from '../lib/supabase';
 import { saveCompanySettings, updateMemberProfile } from '../lib/store';
+import { buildCompanyUrl } from '../lib/dhaka';
 import { t } from '../lib/i18n';
 import { btnPrimaryCls, btnSecondaryCls, inputCls, labelCls } from './ui';
 import type {
@@ -65,7 +66,7 @@ export function SettingsView({
 
   const [copiedUrl, setCopiedUrl] = React.useState(false);
 
-  const companyLoginUrl = `${window.location.origin}/?company=${companySlug}`;
+  const companyLoginUrl = buildCompanyUrl(companySlug);
   const copyLoginUrl = async () => {
     await navigator.clipboard.writeText(companyLoginUrl);
     setCopiedUrl(true);

@@ -216,3 +216,40 @@ export function slugifyCompany(input: string): string {
     .replace(/^-|-$/g, '')
     .slice(0, 48);
 }
+
+const RESERVED_PATH_SEGMENTS = new Set(['assets', 'src', 'api', 'share', 'public', 'index']);
+
+export function buildCompanyUrl(slug: string): string {
+  const clean = slugifyCompany(slug);
+  return clean ? `${window.location.origin}/${clean}` : window.location.origin;
+}
+
+export function readCompanySlugFromLocation(loc: Location = window.location): {
+  slug: string | null;
+  fromLegacyQuery: boolean;
+} {
+  const params = new URLSearchParams(loc.search);
+  const legacy = params.get('company');
+  if (legacy) {
+    const clean = slugifyCompany(legacy);
+    return { slug: clean.length >= 2 ? clean : null, fromLegacyQuery: true };
+  }
+  const path = loc.pathname.replace(/^\/+|\/+$/g, '');
+  if (!path || path.includes('/') || path.includes('.')) {
+    return { slug: null, fromLegacyQuery: false };
+  }
+  const clean = slugifyCompany(decodeURIComponent(path));
+  if (clean.length < 2 || RESERVED_PATH_SEGMENTS.has(clean)) {
+    return { slug: null, fromLegacyQuery: false };
+  }
+  return { slug: clean, fromLegacyQuery: false };
+}
+
+export function replaceCompanyUrl(slug: string | null): void {
+  const url = new URL(window.location.href);
+  url.searchParams.delete('company');
+  const clean = slug ? slugifyCompany(slug) : '';
+  url.pathname = clean ? `/${clean}` : '/';
+  const next = `${url.pathname}${url.search}${url.hash}`;
+  window.history.replaceState({}, '', next);
+}

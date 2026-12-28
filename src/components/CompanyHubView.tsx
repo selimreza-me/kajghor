@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import { formatAccountIdentifier, isPermissionDeniedError, logOutUser } from '../lib/supabase';
 import { createCompanyWorkspace, isPlatformOwnerEmail, joinCompanyBySlug } from '../lib/store';
-import { slugifyCompany } from '../lib/dhaka';
+import { buildCompanyUrl, slugifyCompany } from '../lib/dhaka';
 import { t } from '../lib/i18n';
 import { BrandLogo } from './BrandLogo';
 import { BrandingSettingsPanel } from './BrandingSettingsPanel';
@@ -137,7 +137,7 @@ export function CompanyHubView({
   };
 
   const copyDirectUrl = async (m: UserCompanyMembership) => {
-    const url = `${window.location.origin}/?company=${m.slug}`;
+    const url = buildCompanyUrl(m.slug);
     await navigator.clipboard.writeText(url);
     setCopiedId(m.companyId);
     window.setTimeout(() => setCopiedId(null), 2000);

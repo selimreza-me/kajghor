@@ -45,7 +45,11 @@ import {
   resolveCompanyBySlug,
   seedStarterWorkspace,
 } from './lib/store';
-import { DEFAULT_COMPANY_SETTINGS, slugifyCompany } from './lib/dhaka';
+import {
+  DEFAULT_COMPANY_SETTINGS,
+  readCompanySlugFromLocation,
+  replaceCompanyUrl,
+} from './lib/dhaka';
 import { applyAppFavicon } from './lib/favicon';
 import { t, type TranslationKey } from './lib/i18n';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -109,10 +113,28 @@ export default function App() {
     return params.get('share');
   });
   const [requestedSlug, setRequestedSlug] = React.useState<string | null>(() => {
-    const params = new URLSearchParams(window.location.search);
-    const raw = params.get('company');
-    return raw ? slugifyCompany(raw) : null;
+    const parsed = readCompanySlugFromLocation();
+    return parsed.slug;
   });
+
+  // Clean up legacy ?company=<slug> query URLs into /<slug>
+  React.useEffect(() => {
+    const parsed = readCompanySlugFromLocation();
+    if (parsed.fromLegacyQuery && parsed.slug && !shareToken) {
+      replaceCompanyUrl(parsed.slug);
+    }
+  }, [shareToken]);
+
+  // Keep requestedSlug synced on browser back/forward navigation
+  React.useEffect(() => {
+    const onPopState = () => {
+      const params = new URLSearchParams(window.location.search);
+      setShareToken(params.get('share'));
+      setRequestedSlug(readCompanySlugFromLocation().slug);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
   const [targetCompany, setTargetCompany] = React.useState<CompanySlugRecord | null>(null);
 
   const [lang, setLang] = React.useState<LangCode>(() => {
@@ -187,7 +209,7 @@ export default function App() {
     applyAppFavicon(branding);
   }, [branding]);
 
-  // Resolve requested ?company=<slug> for branded login screens
+  // Resolve requested /<slug> for branded login screens
   React.useEffect(() => {
     if (!requestedSlug) {
       setTargetCompany(null);
@@ -317,6 +339,7 @@ export default function App() {
         const matched = list.find((m) => m.companyId === lastId && m.isActive);
         if (matched && alive) {
           setActiveCompany(matched);
+          replaceCompanyUrl(matched.slug);
           return;
         }
       }
@@ -418,9 +441,7 @@ export default function App() {
     setActiveCompany(m);
     setActiveView('dashboard');
     window.localStorage.setItem(LAST_COMPANY_KEY, m.companyId);
-    const url = new URL(window.location.href);
-    url.searchParams.set('company', m.slug);
-    window.history.replaceState({}, '', url.toString());
+    replaceCompanyUrl(m.slug);
     setRequestedSlug(m.slug);
   };
 
@@ -429,9 +450,7 @@ export default function App() {
     setActiveCompany(null);
     setDrawerOpen(false);
     window.localStorage.removeItem(LAST_COMPANY_KEY);
-    const url = new URL(window.location.href);
-    url.searchParams.delete('company');
-    window.history.replaceState({}, '', url.toString());
+    replaceCompanyUrl(null);
     setRequestedSlug(null);
     if (authUser) {
       void loadMemberships(authUser);
@@ -447,9 +466,7 @@ export default function App() {
   };
 
   const handleSelectSlugFromLogin = (slug: string) => {
-    const url = new URL(window.location.href);
-    url.searchParams.set('company', slug);
-    window.history.replaceState({}, '', url.toString());
+    replaceCompanyUrl(slug);
     setRequestedSlug(slug);
   };
 

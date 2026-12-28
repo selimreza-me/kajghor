@@ -2,7 +2,7 @@ import React from 'react';
 import { Plus, UserCheck, UserX, Edit3, Building2, Copy, Check } from 'lucide-react';
 import { OperationType, handleDbError } from '../lib/supabase';
 import { createDepartment, updateMemberAdmin, upsertInvite } from '../lib/store';
-import { getDhakaDateStr } from '../lib/dhaka';
+import { buildCompanyUrl, getDhakaDateStr } from '../lib/dhaka';
 import { t } from '../lib/i18n';
 import { Avatar, Modal, btnPrimaryCls, btnSecondaryCls, inputCls, labelCls } from './ui';
 import type {
@@ -140,7 +140,7 @@ export function EmployeesView({
     }
   };
 
-  const companyLoginUrl = `${window.location.origin}/?company=${companySlug}`;
+  const companyLoginUrl = buildCompanyUrl(companySlug);
   const copyLoginUrl = async () => {
     await navigator.clipboard.writeText(companyLoginUrl);
     setCopiedUrl(true);
